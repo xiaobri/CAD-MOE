@@ -130,7 +130,11 @@ The [preprint](paper/main.pdf) uses the [official ICML 2027 style files](https:/
 (cd paper && tectonic main.tex)
 ```
 
-To regenerate the vector figures from public summaries, use Python 3.10 and matplotlib 3.10.9. Run `python tools/transfer_figures.py` for the two benchmark plots. The appendix uses `python tools/figure.py` for the epoch and operating-point plots and `python tools/study_figures.py` for the architecture and expert-activity diagrams.
+Use Python 3.10 and matplotlib 3.10.9 to regenerate the figures. Run `python tools/overview.py` to verify the public transfer summaries and build [Figure 1](paper/overview.pdf) and its [PNG preview](paper/overview.png). The script reads the roster, checkpoint scores, hospital means and window counts from [the transfer release](results/transfer/). The [EEG illustration](paper/eeg_cap.png) is an AI-generated schematic. Rebuilding the figure requires no image generation or patient recordings.
+
+The [paper figure gallery](https://github.com/qwdwqfwq/topconf-paper-figure-gallery) provided layout references, including the [scSSL-Bench workflow](https://github.com/qwdwqfwq/topconf-paper-figure-gallery/blob/main/images/icml/final/icml2025-3039.jpg) and [EEG electrode diagrams](https://github.com/qwdwqfwq/topconf-paper-figure-gallery/blob/main/images/neurips/final/neurips2023-2354.jpg). The released figure uses original artwork and plots.
+
+Run `python tools/transfer_figures.py` for the two detailed benchmark plots. The appendix uses `python tools/figure.py` for the epoch and operating-point plots and `python tools/study_figures.py` for the architecture and expert-activity diagrams.
 
 ## Compare window-conditioned and fixed temporal scores
 

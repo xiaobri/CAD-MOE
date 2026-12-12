@@ -22,6 +22,14 @@
 \icmlcorrespondingauthor{CAD-MOE}{\href{https://github.com/xiaobri/CAD-MOE}{project repository}}
 \icmlkeywords{EEG, benchmarking, transfer learning, model selection}
 \vskip 0.3in
+{\begin{minipage}{\textwidth}
+\centering
+\includegraphics[width=\linewidth]{overview.pdf}
+\captionof{figure}{\textbf{Cross-hospital EEG transfer.}
+Each run uses the checkpoint and threshold selected on Xiehe. Panel (b) averages CAD-MOE scores over seeds 3 and 42 after removing duplicate copies in Xi'an and one Chifeng recording directory. Panel (c) shows how Chifeng F1 changes when excluding exact training matches or the entire directory. EEG traces are schematic.}
+\label{fig:overview}
+\end{minipage}}
+\vskip 0.14in
 ]
 \printAffiliationsAndNotice{}
 
@@ -29,8 +37,10 @@
 We evaluate 42 EEG classifier configurations on 166,079 Xiehe validation windows and transfer their source-selected operating points to four hospitals. An audit found 226 Chifeng windows identical to Xiehe training inputs, including 89 of Chifeng's 440 positives. After excluding the affected recording directory and removing duplicate copies at Xi'an, CAD-MOE achieved the highest four-site mean F1 (40.60\%) and AUROC (90.37\%) across two shared seeds. Its mean F1 on the original manifests was 45.63\%. In a separate comparison of six pretrained encoders across five seeds, fine-tuned configurations exceeded their frozen counterparts in four-site mean F1 in all 30 pairs. Our results show how recording overlap and threshold transfer affect model comparisons under different checkpoint selection rules.
 \end{abstract}
 
+\input{source_table}
+
 \section{Introduction}
-Transferring a trained EEG classifier to a hospital also transfers a decision rule. At Tiantan, the highest AUROC in our study was 97.39\%. At the threshold selected on Xiehe validation data, the same model achieved only 28.67\% precision. The ordering of the scores alone tells a reader little about the number of windows a reviewer would need to inspect.
+Transferring a trained EEG classifier to a hospital also transfers a decision rule (Figure~\ref{fig:overview}). At Tiantan, the highest AUROC in our study was 97.39\%. At the threshold selected on Xiehe validation data, the same model achieved only 28.67\% precision. The ordering of the scores alone tells a reader little about the number of windows a reviewer would need to inspect.
 
 Recent benchmarks compare EEG representations across tasks, montages and adaptation protocols \citep{eegfm,neuroatlas}. We study a complementary question. For a single binary window classification task, which conclusions from source validation persist when the model, input adapter and threshold travel together? We extend an earlier six-expert comparison \citep{cad} to include image backbones, temporal classifiers and frozen and fine-tuned EEG encoders. We report the source performance of the exact checkpoints applied at each hospital.
 
@@ -42,8 +52,6 @@ Our comparison yields three observations. First, the leading standalone backbone
 \label{sec:protocol}
 \paragraph{Prediction unit.}
 Each example has a binary label from the supplied manifest. We evaluate the positive class at the window level. The common input comprises the first 19 scalp channels and up to four seconds at a nominal 500~Hz. We truncate longer clips and pad shorter clips. We do not infer a clinical diagnosis or an event definition from the binary target.
-
-\input{source_table}
 
 \paragraph{Source data and training.}
 The Xiehe manifest contains 731,610 training windows (190,413 positive) and 166,079 validation windows (3,471 positive). Each epoch draws 19,355 negatives and 645 positives. We use 156 batches of 128 and keep the last 32 examples, giving 157 optimizer steps. The shared training schedule uses AdamW \citep{adamw} with base learning rate $5\times10^{-4}$ and weight decay 0.01. The focal loss uses $\alpha=0.85$ and $\gamma=2$ \citep{lin2017}. Some models have additional objectives. Equal draw counts leave substantial differences in pretraining, input resolution, supervision and computational cost.
@@ -236,7 +244,7 @@ Three reporting choices help interpret these results. First, show the source sco
 A benchmark can influence which EEG classifiers researchers pursue. The cost of a missed positive window and the workload of reviewing a flagged window depend on the task. Consecutive detections may describe the same event. Clinical evaluation would require a validated target, a patient-level protocol, and measurements of missed events and alerts per recording. We release aggregate counts and scores while withholding individual recordings, paths and predictions.
 
 \section*{AI Disclosure Statement}
-An OpenAI coding assistant helped implement and run the evaluation, audit overlaps, analyze results, identify literature, prepare figures and draft this preprint. The metrics use stored model predictions and supplied labels. Automated checks recomputed counts and compared the tables with aggregate records. The project authors still need to review the analysis, citations and manuscript before submission.
+An OpenAI coding assistant helped implement and run the evaluation, audit overlaps, analyze results, identify literature, prepare figures and draft this preprint. The cap and EEG traces in Figure~\ref{fig:overview}a are AI-generated illustrations. The metrics use stored model predictions and supplied labels. Automated checks recomputed counts and compared the tables with aggregate records. The project authors still need to review the analysis, citations and manuscript before submission.
 
 \bibliography{references}
 \bibliographystyle{icml2027}

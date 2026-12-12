@@ -2,6 +2,8 @@
 
 [ICML 2027 research preprint (PDF)](paper/main.pdf) · [All 42 configurations](results/transfer/tables.md) · [Aggregate results](results/transfer/) · [LaTeX](paper/main.tex) · [BibTeX](paper/references.bib) · [Reproduction guide](REPRODUCING.md)
 
+[![Figure 1. Xiehe checkpoint selection, CAD-MOE scores across five hospitals and the 20.12-point change in Chifeng F1 after excluding one recording directory.](paper/overview.png)](paper/overview.pdf)
+
 **How well do EEG classifiers transfer across hospitals?** We selected checkpoints and thresholds on 166,079 Xiehe validation windows and applied them unchanged to four external hospital manifests. The benchmark covers three regional expert models, eleven image backbones, eleven EEG and time-series classifiers trained from scratch, seven fine-tuned EEG encoders and ten frozen linear probes.
 
 **CAD-MOE achieved 40.60% four-site mean F1 and 90.37% mean AUROC** in the recording-excluded comparison. Its Xiehe validation scores were 72.03% and 98.44%. Across the four hospitals, CAD-MOE ranked first in AUROC at each hospital and first in F1 at three. I2MOE9E had the highest Tiantan F1.
