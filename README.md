@@ -4,7 +4,13 @@
 
 This study asks whether five frozen regional EEG experts and a global redundancy expert can recover more positive windows under the original training schedule. The full model learns to pool regional evidence over eight temporal segments and compares positive windows with previously observed negative windows from the same training acquisition group. At inference all six experts contribute, and the classifier only needs the EEG window.
 
-### Main benchmark
+### Xiehe EEG benchmark · ICML 2027 preprint
+
+[Read the extended benchmark (PDF)](paper/xiehe/main.pdf) · [Browse all 42 configurations](paper/xiehe/README.md#table-1-xiehe-validation-results) · [LaTeX](paper/xiehe/main.tex) · [References](paper/xiehe/references.bib)
+
+The companion paper reports **F1 and AUROC at the same checkpoint** on 166,079 Xiehe validation windows. CAD-MOE leads the two-seed, 20-epoch F1-selected comparison with **72.03% F1 and 98.44% AUROC**. Among 38 configurations with five complete 30-epoch runs selected by average precision, EfficientNetV2-S leads with **65.72% F1 and 97.19% AUROC**. The protocols have different selection rules and seed sets. Both use internal validation data, and patient independence remains unverified.
+
+### Original six-expert study
 
 Table 1 of the paper compares **15 baselines and the proposed model** on the same 166,079 Xiehe validation windows. The table gives each seed and its two-seed mean, plus the four external hospitals wherever there are matching archived tests. [Table 1 in the paper](paper/main.pdf#page=5) · [Validation counts by epoch](results/benchmark_validation.csv) · [Backbone external counts](results/benchmark_external.csv)
 

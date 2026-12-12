@@ -1,0 +1,54 @@
+\newcommand{\XieheRows}{%
+\midrule
+\multicolumn{6}{@{}l}{\textit{Regional expert models}}\\
+CAD-MOE (full) & \citep{cad} & \textbf{72.03} & \textbf{98.44} & --- & --- \\
+I2MOE9E & \citep{cad} & 70.13 & 97.77 & --- & --- \\
+Six-expert baseline & \citep{cad} & 69.64 & 97.77 & --- & --- \\
+\midrule
+\multicolumn{6}{@{}l}{\textit{ImageNet backbones adapted to EEG}}\\
+EfficientNetV2-S & \citep{effnet} & 64.68 & 96.61 & \textbf{65.72 \(\pm\) 0.85} & \textbf{97.19 \(\pm\) 0.16} \\
+ResNet-50 & \citep{resnet} & 64.96 & 96.03 & 65.59 \(\pm\) 1.01 & 96.49 \(\pm\) 0.38 \\
+LowFormer-E2 & \citep{lowformer} & 64.35 & 96.83 & 64.16 \(\pm\) 1.14 & 96.90 \(\pm\) 0.24 \\
+MobileNetV3-L & \citep{mobile} & 62.07 & 95.48 & 63.60 \(\pm\) 0.63 & 96.13 \(\pm\) 0.31 \\
+DenseNet-121 & \citep{dense} & 63.37 & 96.46 & 63.04 \(\pm\) 0.96 & 96.94 \(\pm\) 0.32 \\
+LSNet-B & \citep{lsnet} & 60.32 & 93.73 & 62.43 \(\pm\) 1.14 & 95.33 \(\pm\) 0.74 \\
+EfficientViM-M1 & \citep{evim} & 55.48 & 93.81 & 58.57 \(\pm\) 0.64 & 94.70 \(\pm\) 0.48 \\
+CPUBone-B2 & \citep{cpubone} & 55.22 & 93.94 & 54.47 \(\pm\) 6.32 & 94.57 \(\pm\) 1.47 \\
+EfficientViT-M4 & \citep{evit} & 49.50 & 91.54 & 49.46 \(\pm\) 1.41 & 91.99 \(\pm\) 0.50 \\
+ViT-B/16 & \citep{vit} & 13.64 & 73.27 & 16.75 \(\pm\) 6.86 & 82.13 \(\pm\) 8.14 \\
+ConvNeXt-L & \citep{convnext} & 4.10 & 47.02 & 4.11 \(\pm\) 0.03 & 60.06 \(\pm\) 8.06 \\
+\midrule
+\multicolumn{6}{@{}l}{\textit{EEG and time-series classifiers trained from scratch}}\\
+TCFormer & \citep{tcformer} & 32.99 & 88.38 & 36.61 \(\pm\) 1.35 & 89.62 \(\pm\) 0.64 \\
+EEGNet & \citep{eegnet} & 33.58 & 89.51 & 36.29 \(\pm\) 1.06 & 89.99 \(\pm\) 0.55 \\
+TCNet* & \citep{tcnet} & 28.37 & 86.60 & 31.49 \(\pm\) 2.29 & 87.28 \(\pm\) 0.68 \\
+LERD & \citep{lerd} & 27.57 & 87.23 & 30.88 \(\pm\) 2.02 & 88.54 \(\pm\) 0.50 \\
+SoftShape & \citep{softshape} & 26.84 & 87.09 & 29.60 \(\pm\) 1.89 & 88.22 \(\pm\) 0.61 \\
+BioFormer & \citep{bioformer} & 20.23 & 72.37 & 28.28 \(\pm\) 5.76 & 81.71 \(\pm\) 3.24 \\
+InvConv & \citep{invconv} & 15.25 & 78.37 & 16.04 \(\pm\) 0.49 & 79.75 \(\pm\) 0.44 \\
+EEG Transformer* & \citep{transformer} & 14.12 & 77.60 & 14.76 \(\pm\) 0.87 & 78.71 \(\pm\) 0.84 \\
+ACTNet-S* & \citep{conformer} & 5.81 & 62.37 & 4.71 \(\pm\) 1.21 & 63.47 \(\pm\) 0.55 \\
+MedGNN & \citep{medgnn} & 5.33 & 51.88 & 4.12 \(\pm\) 0.03 & 59.96 \(\pm\) 7.30 \\
+Medformer & \citep{medformer} & 4.13 & 48.89 & 4.10 \(\pm\) 0.00 & 53.93 \(\pm\) 2.32 \\
+\midrule
+\multicolumn{6}{@{}l}{\textit{Fine-tuned EEG encoders}}\\
+BrainPro & \citep{brainpro} & 44.04 & 93.32 & 47.80 \(\pm\) 4.42 & 93.86 \(\pm\) 0.99 \\
+ELM & \citep{elm} & 34.79 & 89.51 & 43.29 \(\pm\) 3.26 & 91.48 \(\pm\) 1.32 \\
+CBraMod & \citep{cbra} & 40.79 & 91.90 & 39.89 \(\pm\) 1.82 & 92.19 \(\pm\) 0.68 \\
+LaBraM & \citep{labram} & 31.93 & 90.19 & 38.32 \(\pm\) 4.67 & 91.69 \(\pm\) 1.28 \\
+LEAF-Instruct & \citep{leaf} & 25.72 & 87.98 & 28.26 \(\pm\) 1.21 & 88.64 \(\pm\) 0.40 \\
+LEAF-Pretrain & \citep{leaf} & 17.08 & 82.65 & 20.97 \(\pm\) 1.43 & 84.47 \(\pm\) 1.59 \\
+REVE Base & \citep{reve} & 24.85 & 75.19 & --- & --- \\
+\midrule
+\multicolumn{6}{@{}l}{\textit{Frozen encoders with linear readouts}}\\
+ST-EEGFormer-S & \citep{st} & 31.29 & 84.27 & 31.55 \(\pm\) 0.83 & 84.52 \(\pm\) 0.08 \\
+EEGPT & \citep{eegpt} & 23.09 & 86.94 & 25.22 \(\pm\) 0.70 & 87.35 \(\pm\) 0.17 \\
+BSR-VideoMAE-AS & \citep{bsr} & 22.88 & 83.77 & 24.54 \(\pm\) 1.25 & 84.24 \(\pm\) 0.15 \\
+CBraMod & \citep{cbra} & 23.47 & 83.99 & 24.08 \(\pm\) 0.29 & 84.23 \(\pm\) 0.05 \\
+ELM & \citep{elm} & 22.74 & 84.94 & 23.89 \(\pm\) 0.56 & 85.63 \(\pm\) 0.22 \\
+BrainPro & \citep{brainpro} & 22.45 & 79.45 & 23.47 \(\pm\) 0.52 & 79.94 \(\pm\) 0.13 \\
+REVE Base & \citep{reve} & 21.14 & 83.84 & 21.90 \(\pm\) 0.20 & 84.43 \(\pm\) 0.06 \\
+LaBraM & \citep{labram} & 16.01 & 81.21 & 16.36 \(\pm\) 0.31 & 81.45 \(\pm\) 0.13 \\
+LEAF-Instruct & \citep{leaf} & 14.74 & 77.85 & 15.54 \(\pm\) 0.52 & 78.30 \(\pm\) 0.40 \\
+LEAF-Pretrain & \citep{leaf} & 8.64 & 69.46 & 10.21 \(\pm\) 0.33 & 71.81 \(\pm\) 0.43 \\
+}
