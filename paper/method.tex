@@ -1,0 +1,78 @@
+\section{CAD-MOE implementation}\label{app:method}
+\subsection{The shared six-expert model}
+Figure~\ref{fig:architecture} follows one window from its five frozen representations to the corrected output. Each example is a window $x\in\mathbb{R}^{19\times 2000}$ with binary target $y$. For regional source $r\in\{1,\ldots,5\}$, write $h_r\in\mathbb{R}^{128}$ for its frozen representation and $\ell_r\in\mathbb{R}^2$ for its logits. The roles are frontal, left temporal, right temporal, centro-parietal and occipital. The names identify the sources of the distilled weights. In this implementation the loader passes the full 19-channel input to each source. A score assigned to a regional expert therefore does not establish localization to electrodes in that region.
+
+A two-layer Transformer takes the five regional representations as tokens with learned positional embeddings. Its normalized tokens are averaged to form a global representation $h_6$ and a classification head produces $\ell_6$. A separate dense router takes the concatenation of all six representations. Its six logits are divided by temperature 2 before softmax, producing weights $\pi_r(x)$. The baseline logits are
+\begin{equation}
+  \ell_{\mathrm{base}}(x)=\sum_{r=1}^{6}\pi_r(x)\ell_r(x).
+\end{equation}
+The routing input uses a detached copy of $h_6$. The global classifier receives gradients through the baseline loss. All four refresh variants use six experts at inference.
+
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.94\textwidth]{architecture.pdf}
+\caption{Six-expert prediction and the pair correction. The global expert takes the five regional representations as input. The temporal readout adjusts the experts' evidence before dense fusion. The correction projects a regional descriptor onto coefficients estimated from same-acquisition training pairs. The group and historical controls enter only during training.}\label{fig:architecture}
+\end{figure}
+
+\subsection{Recovering temporal evidence}
+The frozen encoders expose an activation sequence with 63 temporal positions. For each regional source we keep eight consecutive segment means of its projected activations before LayerNorm. The segments have lengths $(8,8,8,8,8,8,8,7)$. Let $b_{rj}$ denote the pre-normalization vector and $q_j$ its segment length divided by 63. The reference $\sum_j q_j b_{rj}$ therefore accounts for the shorter last segment. Giving it one eighth of the mass would introduce a difference even before learning any preference for a particular segment.
+
+The regional frozen classifier maps each normalized segment to a margin, the positive logit minus the negative logit. A trainable scorer for each region takes the segment's feature deviation from $h_r$, its margin, the margin relative to the region's window score, and the mean segment margin across regions. A scaled hyperbolic tangent bounds the output of a 32-unit scorer to $[-3,3]$. For each expert the resulting scores $s_{rj}$ give weights
+\begin{equation}
+  \alpha_{rj}=\frac{q_j\exp(s_{rj})}{\sum_k q_k\exp(s_{rk})}.
+\end{equation}
+The final scorer layers start at zero. Initially all regions pool with the same length-based reference, regardless of how strongly an individual segment activates a source classifier.
+
+Let $N_r$ denote the source's projection normalization. The model adds the following shift to $h_r$:
+\begin{equation}
+  v_r=N_r\!\left(\sum_j\alpha_{rj} b_{rj}\right)
+       -N_r\!\left(\sum_j q_j b_{rj}\right).
+\end{equation}
+The regional logit update is the difference between the frozen classifier applied to $h_r+v_r$ and to $h_r$. This construction uses each classifier in the feature coordinates on which it was trained. It also yields an exact zero update when pooling weights equal their reference. A small network takes all five feature shifts and changes in segment mass and predicts a global margin adjustment bounded in magnitude by 1.5.
+
+The extended parent includes a separately supervised peak-shape readout. It uses activation maxima relative to mean and standard deviation, together with transformed location and scale features. This captures an aspect of within-window variation that can be lost in pooling. The final parent adds the router-weighted changes in the six expert logits to the peak-shape output. We use $m(x)$ to denote the resulting binary margin, immediately before the pair correction. All four memory variants share this parent design.
+
+\subsection{Supervision and gradient paths}
+The original core retains its training objective, including its task and global auxiliary terms. The additional components train on separate losses, with earlier branch outputs detached where they serve as references. The temporal allocation readout adds acquisition-weighted focal classification, a matched ranking term with coefficient 0.03 and a regional focal auxiliary term with coefficient 0.1 averaged over the five adjusted regional heads. The acquisition weights are computed from training-label frequencies within groups. The peak-shape and earlier readouts retain their own supervision.
+
+A single label can supervise several outputs. Measuring the simultaneous parent head within each fit helps separate the analytic pair correction from the additional capacity and supervision.
+
+\subsection{Within-acquisition pair ranking}
+\paragraph{Descriptors and matched controls.}
+For each region the pair descriptor includes the first 32 coordinates of its frozen window representation and seven scalars. The first scalar is the adjusted regional window margin. The other six summarize the eight segment margins: their mean, population standard deviation, maximum, minimum, mean of the largest two values, and mean absolute change between adjacent segments. Concatenation gives $d(x)\in\mathbb{R}^{195}$. The last statistic distinguishes smoothly varying scores from scores that fluctuate across neighboring segments. Using six summaries keeps the matrix accumulated below small enough to solve repeatedly.
+
+We derive acquisition groups from the training path hierarchy and retain groups with at least 50 training windows of each label for the pair estimator. Nine groups meet that condition. The full dataset still trains the parent. A FIFO ring holds up to 2,048 previously drawn eligible negatives across all groups. For a current eligible positive we filter the ring to its own group and order the remaining negatives by their collection-time mean adjusted regional margin. For $N$ available controls we take $K=\min(16,N)$ positions. Their zero-based sorted indices are $\lfloor(j+1/2)N/K\rfloor$, for $j=0,\ldots,K-1$.
+
+Two details determine which labels can enter a comparison. First, negatives from the current batch are inserted only after its positives have been processed. If no earlier control meets the group criterion, that positive contributes no pair. Second, the ring is shared across groups. More frequent groups can occupy more slots. Eligibility uses manifest rows and comparisons use sampled occurrences.
+
+\subsection{A regularized margin update}
+The parent produces a binary margin for each positive and negative. An online affine logistic calibration of this margin uses all sampled rows and maintains a slope $a$ and intercept. The intercept cancels in a pair difference. Given a positive and one selected negative, form the feature difference $u=d^+-d^-$ and margin gap $g=m^+-m^-$. Features are clipped coordinatewise to $[-32,32]$ before subtraction. Let $p=\sigma(\mathrm{clip}(ag,-12,12))$ be the estimated probability of ordering the pair correctly.
+
+At zero feature correction the residual for the preferred ordering is $1-p$ and its logistic curvature is $p(1-p)$. For every comparison the implementation accumulates
+\begin{align}
+  H &\leftarrow H + p(1-p)uu^\top,\label{eq:gram}\\
+  b &\leftarrow b + (1-p)u.\label{eq:rhs}
+\end{align}
+A pair with a strongly positive parent gap has a small residual. A pair ordered in the other direction contributes more to the right-hand side, scaled by its descriptor difference. These statistics retain evidence about which differences consistently accompany an under-ranked positive. The features and gaps are evaluated when the comparison occurs. Later changes in the parent do not retroactively change earlier terms in $H$ and $b$.
+
+After at least four positives have formed pairs, the estimator solves
+\begin{equation}
+    (H+nD)w=b,\label{eq:solve}
+\end{equation}
+where $n$ is the number of comparisons. The diagonal of $D$ is the empirical variance of each descriptor coordinate over eligible training draws, floored at $10^{-4}$. The diagonal penalty scales with both the number of pairs and feature variability. The solver uses FP64 sufficient statistics. It checks for new comparisons every eight batches and can finalize a pending update on entry to evaluation. Each solve uses accumulated information from the observed stream. It does not require a second pass over training pairs.
+
+At prediction time let $\mu$ be the mean clipped descriptor over eligible training observations. The correction to the margin is
+\begin{equation}
+ \delta(x)=\mathrm{clip}\!\left(
+   \frac{2}{a}\tanh\!\left(\frac{(d(x)-\mu)^\top w}{2}\right),-6,6\right),
+\end{equation}
+with the same coordinatewise descriptor clipping understood. We add $\delta$ symmetrically to the two class logits as $(-\delta/2,+\delta/2)$. Until the ranker has collected sufficient comparisons, $\delta=0$. Once fitted, it needs only a descriptor from the current window and the saved coefficients and moments. No nearest-neighbor search, acquisition lookup or historical EEG is required to evaluate a new window.
+
+\subsection{Which reference margins should be refreshed?}
+The memory stores descriptors, a risk key and a scalar parent margin for each eligible negative. It also records the training row and epoch so that the original feature packet can be read again. During training a stored score can differ from the current parent's prediction because parameters have changed or because dropout was active. Replaying in evaluation mode removes the current dropout draw. Refreshing several controls augments the computation per eligible positive while preserving the optimizer step count.
+
+Table~\ref{tab:arms} describes the four variants. When case refresh is enabled, eligible positives are re-scored before both the marginal calibration update and the pair comparisons. When control refresh is enabled, the model re-scores the union of selected slots in the batch and stores their new margins. Reuse of a control can therefore benefit the next comparison until eviction. The risk key and existing descriptor stay as collected. The full method calls the current parent in evaluation mode without gradients and restores its previous training modes afterward.
+
+\subsection{Pairing and execution}
+For each seed the baseline and four refresh arms share frozen file digests, initial values of shared parameters and sampled index and batch-order hashes for every epoch. The fits allow nondeterministic GPU execution. The baseline has 365,576 trainable parameters and the full model has 2,826,520, plus memory and analytic buffers. This design matches draw and optimizer budgets while permitting additional computation and supervision.
+
+Replaying the selected CAD-MOE checkpoints from raw EEG gave maximum absolute probability differences of $9.30\times10^{-5}$ and $6.72\times10^{-5}$ from cached execution for seeds 3 and 42. Neither replay changed any threshold decision on Xiehe validation.

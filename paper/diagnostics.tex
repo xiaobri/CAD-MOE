@@ -1,0 +1,122 @@
+\clearpage
+\section{Original six-expert controls on Xiehe}\label{app:controls}
+The following diagnostics retain the original 99-point validation grid (0.01 to 0.99). This separates the historical ablations from the 19-point benchmark in Tables~\ref{tab:source} and~\ref{tab:transfer}. All contrasts in this section use two seeds and the same 20-epoch draw budget. The full model is the arm that refreshes both scores.
+
+\begin{table}[t]\centering\small
+\caption{Score-refresh ablation on Xiehe. Validation F1 in percent. Each run uses its own selected epoch and grid threshold. Differences between scores in the text are percentage points.}\label{tab:main}
+\begin{tabular}{lrrr}\toprule
+Training method & Seed 3 & Seed 42 & Mean\\\midrule
+Strict baseline & 69.390 & 70.184 & 69.787\\
+Collection-time scores & 71.869 & 72.150 & 72.009\\
+Refresh cases & 71.849 & 72.068 & 71.959\\
+Refresh controls & 71.939 & 72.099 & 72.019\\
+Refresh both & 72.096 & 71.967 & 72.032\\\bottomrule
+\end{tabular}
+\end{table}
+The released selected-checkpoint table contains the threshold, epoch, confusion matrix, AP and AUROC for each method and seed. The epoch table covers all 200 method--seed--epoch combinations. F1 is calculated from integer counts before conversion to percentages. The public verifier needs the Python standard library to check the counts, epoch-level selection, sampler agreement and source digests.
+
+The public operating-point file contains the two sets of 99 raw-input confusion-count pairs per seed and the decision-overlap counts at the selected thresholds. The accompanying script checks raw prediction files against the previously released counts before exporting these aggregates. The false-positive-budget comparison chooses the first feasible threshold in increasing grid order. Its counts can be recovered directly from the public file. Recreating per-window predictions requires authorized access to the original EEG, manifest and regional checkpoints.
+
+\begin{table}[h]\centering\small
+\caption{At the original 99-grid operating points, the number of windows that each model flags, by true label. All counts refer to the same 166,079 windows in each seed.}\label{tab:appendoverlap}
+\begin{tabular}{llrrrr}\toprule
+Seed & True label & Both & Base only & Full only & Neither\\\midrule
+3 & Positive & 2,219 & 32 & 264 & 956\\
+3 & Negative & 660 & 106 & 274 & 161,568\\
+42 & Positive & 2,237 & 84 & 225 & 925\\
+42 & Negative & 628 & 194 & 281 & 161,505\\\bottomrule
+\end{tabular}
+\end{table}
+
+The recording-fold analysis selects the first threshold tying for maximum F1 at a given epoch and the last epoch tying for maximum F1 across epochs. Each validation window contributes to exactly one held-fold confusion matrix. The folder bootstrap instead keeps one epoch and threshold per model fixed throughout the resamples. The false-positive-budget transfer uses the same fold-specific epochs and baseline operating points, then selects the lowest full-model grid threshold that satisfies the baseline count on the four selection folds. Fold-level selection and held counts for that analysis accompany the public results.
+\begin{table}[h]\centering\small
+\caption{Operating points transferred across validation recording folds. Each entry gives the epoch, threshold and held-fold F1 (percent). Each model chooses its operating point using the other four folds.}\label{tab:folds}
+\begin{tabular}{lcccc}\toprule
+& \multicolumn{2}{c}{Seed 3} & \multicolumn{2}{c}{Seed 42} \\
+Fold & Baseline & Full & Baseline & Full \\\midrule
+1 & 3 / 0.80 / 58.49 & 5 / 0.95 / 65.60 & 7 / 0.82 / 60.37 & 18 / 0.89 / 61.23 \\
+2 & 2 / 0.81 / 71.30 & 5 / 0.95 / 73.68 & 5 / 0.82 / 72.69 & 5 / 0.97 / 72.70 \\
+3 & 2 / 0.80 / 69.41 & 5 / 0.95 / 70.74 & 5 / 0.82 / 70.18 & 4 / 0.95 / 70.55 \\
+4 & 2 / 0.81 / 70.52 & 5 / 0.95 / 73.20 & 5 / 0.82 / 70.68 & 5 / 0.97 / 71.92 \\
+5 & 7 / 0.82 / 72.72 & 5 / 0.95 / 76.45 & 5 / 0.82 / 74.68 & 4 / 0.95 / 75.48 \\
+\bottomrule\end{tabular}
+\end{table}
+
+\clearpage
+\section{Model and Operating-Point Diagnostics}
+Algorithm~\ref{alg:update} describes the full training step. The descriptors and risk key of a negative retain their collection-time values. Only the selected negative's scalar parent margin is overwritten when it is refreshed. Table~\ref{tab:arms} identifies which inputs change in each separately trained arm.
+\begin{table}[htbp]\centering\small
+\caption{Source of the scalar margins when a pair is formed. Each arm is trained from the same shared initialization for a given seed.}\label{tab:arms}
+\begin{tabular}{lll}\toprule
+Arm & Positive margin & Negative margin\\\midrule
+Collection time & As collected & As collected\\
+Refresh cases & Current parent & As collected\\
+Refresh controls & As collected & Current parent\\
+Refresh both & Current parent & Current parent\\\bottomrule
+\end{tabular}
+\end{table}
+\begin{algorithm}[htbp]
+\caption{One training batch in the full method}\label{alg:update}
+\begin{algorithmic}[1]
+\STATE Compute parent outputs and descriptors for the batch.
+\FOR{each eligible positive in the batch}
+  \STATE Select prior same-group controls at risk quantiles.
+\ENDFOR
+\STATE Re-score eligible cases and selected control slots with the current evaluation-mode parent.
+\STATE Update the calibration statistics using the batch.
+\FOR{each selected case--control pair}
+  \STATE Accumulate its contributions to $H,b$ in Eqs.~\ref{eq:gram}--\ref{eq:rhs}.
+\ENDFOR
+\STATE Insert the batch's eligible negatives into the ring.
+\STATE Update coefficients when due using Eq.~\ref{eq:solve}.
+\STATE Apply the scheduled parent optimizer update.
+\end{algorithmic}
+\end{algorithm}
+\paragraph{Budget transfer and checkpoint selection.}
+Figure~\ref{fig:budget} uses the source-validation selected checkpoints. The dotted line fixes the number of false-positive windows at each baseline's operating point. For comparison, the recording-fold budget analysis selects operating points on other recordings, and allows a held fold to exceed its selection budget. Figure~\ref{fig:curve} gives the complete F1 trajectories behind checkpoint selection.
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.90\textwidth]{operating_points.pdf}
+\caption{True positives attainable at the original threshold grid near the two chosen operating points. Dots are grid points, squares mark each model's F1-selected threshold, and the vertical line is the baseline false-positive count. The diamond is the full model's lowest grid threshold satisfying that budget. Connecting lines guide the eye. Only the marked grid points enter the analysis.}\label{fig:budget}
+\end{figure}
+\begin{figure}[htbp]\centering
+\includegraphics[width=0.54\textwidth]{epoch_f1.pdf}
+\caption{Best validation-grid F1 at each epoch. Dots mark the checkpoints used in the original six-expert comparison. Each trace covers one training run.}\label{fig:curve}
+\end{figure}
+\section{Recording-Level Sensitivity}\label{sec:fold_detail}
+The pooled results conceal considerable differences between folds. For seed 3 the full model's advantage ranges from 1.33 to 7.10 points, with the largest gain on the fold where the baseline performs worst. For seed 42 all five held-fold differences are positive, but the smallest is only 0.014 points and the largest is 1.24. Both seeds use exactly the same recording partition. The contrasting gain ranges illustrate sensitivity to the trained model and its selected operating point as well as to the recording mix. Five overlapping selection subsets cannot establish a distribution of effects over independent cohorts. The preceding fold table gives their selected operating points.
+
+\paragraph{Transferring the false-positive budget.}
+Using the same fold-specific epochs, we also matched the full model to the baseline false-positive count on the four selection folds. We then applied both thresholds to the held recordings. Across all held windows, seed 3 gained 110 true positives and issued 107 fewer false positives (F1 71.50 versus 68.27). Seed 42 lost 16 true positives and issued 113 fewer false positives (70.69 versus 69.80). The full model exceeded the baseline's false-positive count on two held folds for seed 3 and one for seed 42. Meeting a budget on the selection recordings thus gave neither a per-fold guarantee nor a consistent recall gain on held recordings.
+
+\subsection{A proxy for cross-split identity}
+The manifest contains ten repeated file-path rows and no exact training--validation path overlap. Three recording-directory basenames occur in both splits. A repeated basename can correspond to the same person, a reused naming convention or a different recording. Conversely, a person may appear under multiple names. We can test the effect of excluding these names while keeping the limits of this proxy explicit.
+
+The exclusion removes 2,582 validation windows, including 394 positives. These windows account for about 1.55\% of validation windows but 11.35\% of its positives. Holding the original thresholds and epochs fixed gives full-model F1 of 70.30 and 70.13 on the retained windows. The paired gains over baseline are 3.30 and 2.15 points. The absolute scores drop and the paired gains remain positive. Because F1 depends on class prevalence and because this subset can differ in difficulty, that drop alone cannot quantify leakage. Within the removed subset itself, the full model gains 12 and 6 true positives while adding 29 and 14 false positives. On the retained subset it gains 220 and 135 true positives, accounting for most of the net increase in detections. This decomposition is possible with fixed operating points because TP and FP counts add across disjoint sets. F1 is nonlinear, so analogous subtraction of two F1 scores does not identify the contribution of the excluded recordings. Verifying patient identity would require information outside the manifest.
+
+\section{Archived six-expert measurements on the full manifests}
+These diagnostic tables use all 698,502 rows, including the Chifeng matches and Xi'an duplicates. They retain the original 99-grid cutoffs for the baseline. Comparisons to the main benchmark must account for both changes.
+
+
+Each site manifest contained both target classes. We used every manifest row in its original order. Native batches contain 128 windows with a possible shorter last batch. The five frozen expert files were verified against the metadata of each of the four fitted models. The four fits share the same five convolutional backbones. During evaluation their last feature maps were computed once per batch, and each fit applied its own hooks, classification heads, router and fitted readout. A direct comparison recomputed the complete convolutional forward path on the first batch of every site partition and each partial final batch. It checked the final score, six routing weights and six expert scores against the shared-feature implementation.
+\input{external_detail}
+\clearpage
+\section{How the six experts respond on the original manifests}
+\label{sec:activity}
+For each window we recorded the six dense routing weights and the six expert outputs before the final pair correction. We call the routing weight the expert's activation for this analysis. The weights sum to one across experts on a window. The positive-class expert score is the two-logit softmax output of one expert. Each expert has its own class distribution, so these six scores need not sum to one. The complete classifier also uses temporal and pair corrections. Neither a high weight nor a high score measures the causal importance of a brain region.
+
+Figures~\ref{fig:expertweights} and~\ref{fig:expertscores} group windows by true label, site and seed, keeping the two seeds separate. Each cell is a mean over all windows in that stratum. A negative-heavy hospital therefore cannot mask how an expert responds to its rarer positive windows. Figure~\ref{fig:expertdist} displays the median and interquartile range for each individual expert on positive windows. These intervals describe variation across windows, not uncertainty in a population mean. The accompanying aggregate file also contains the strict baseline, the denominator of each group, and the number of windows in which each expert had the largest weight.
+\input{activity_findings}
+\begin{figure}[htbp]\centering
+\includegraphics[width=.90\textwidth]{expert_routing.pdf}
+\caption{Class-conditional mean routing weights of the full model. Each row sums to 100\% before rounding. Xiehe is the source validation set. The remaining rows are the external hospitals.}\label{fig:expertweights}
+\end{figure}
+\begin{figure}[htbp]\centering
+\includegraphics[width=.90\textwidth]{expert_scores.pdf}
+\caption{Class-conditional mean positive-class score of each expert. A high score on true positives can coexist with a high score on negatives. Values are percentages.}\label{fig:expertscores}
+\end{figure}
+\begin{figure}[htbp]\centering
+\includegraphics[width=.90\textwidth]{expert_distributions.pdf}
+\caption{Routing-weight distributions for the six experts on true positive-class windows, including those the model misses. Points mark medians and whiskers span the 25th to 75th percentiles. The horizontal scale is shared across all panels.}\label{fig:expertdist}
+\end{figure}
+\input{time_control}
+\input{component_attribution}

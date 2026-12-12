@@ -2,353 +2,249 @@
 \usepackage[T1]{fontenc}
 \usepackage{graphicx,booktabs,amsmath,amssymb}
 \usepackage{hyperref}
-\usepackage[preprint]{icml2026}
-\icmltitlerunning{Pair Ranking for EEG Classification}
+\usepackage[preprint]{icml2027}
+\definecolor{tealink}{HTML}{007269}
+\definecolor{blueink}{HTML}{254F99}
+\definecolor{gridgray}{HTML}{C7D0DA}
+\hypersetup{colorlinks=true,citecolor=blueink,linkcolor=blueink,urlcolor=blueink,
+  pdftitle={How Well Do EEG Classifiers Transfer Across Hospitals? A Benchmark of 42 Configurations},
+  pdfauthor={CAD-MOE research preprint}}
+\newcommand{\doi}[1]{\href{https://doi.org/#1}{doi: \nolinkurl{#1}}}
+\icmltitlerunning{How Well Do EEG Classifiers Transfer Across Hospitals?}
+
 \begin{document}
 \twocolumn[
-\icmltitle{Within-Acquisition Pair Ranking for Six-Expert EEG Classification}
+\icmltitle{How Well Do EEG Classifiers Transfer Across Hospitals?\texorpdfstring{\\}{ }A Benchmark of 42 Configurations}
 \begin{icmlauthorlist}
 \icmlauthor{Anonymous authors}{draft}
 \end{icmlauthorlist}
-\icmlaffiliation{draft}{Authors withheld in this research draft.}
-\icmlkeywords{EEG, mixture of experts, pairwise ranking, evaluation}
+\icmlaffiliation{draft}{Research preprint. Author details withheld}
+\icmlcorrespondingauthor{CAD-MOE}{\href{https://github.com/xiaobri/CAD-MOE}{project repository}}
+\icmlkeywords{EEG, benchmarking, transfer learning, model selection}
 \vskip 0.3in
 ]
 \printAffiliationsAndNotice{}
+
 \begin{abstract}
-Can a six-expert EEG classifier recover more positive windows from the same training draws? We reuse five frozen regional experts and one global expert, learn how to pool temporal evidence, and fit a correction from positive--negative pairs within training acquisition groups. On 166,079 validation windows, mean positive-class F1 rises from 69.787 to 72.032 across two paired seeds. The full model detects 232 and 141 additional positives at the selected thresholds, with 168 and 87 additional false positives. Recomputing the scores of stored comparisons adds only 0.023 F1 points on average over retaining the original scores. With the source thresholds locked, the full model improves at three of four external hospitals and raises equal-site mean F1 from 42.67 to 45.63. The development split guided method selection, and patient identifiers remain unverified.
+We evaluate 42 EEG classifier configurations on 166,079 Xiehe validation windows and transfer their source-selected operating points to four hospitals. An audit found 226 Chifeng windows identical to Xiehe training inputs, including 89 of Chifeng's 440 positives. After excluding the affected recording directory and removing duplicate copies at Xi'an, CAD-MOE achieved the highest four-site mean F1 (40.60\%) and AUROC (90.37\%) across two shared seeds. Its mean F1 on the original manifests was 45.63\%. In a separate comparison of six pretrained encoders across five seeds, fine-tuned configurations exceeded their frozen counterparts in four-site mean F1 in all 30 pairs. Our results show how recording overlap and threshold transfer affect model comparisons under different checkpoint selection rules.
 \end{abstract}
 
 \section{Introduction}
-A classifier can find more positive EEG windows simply by lowering its threshold. On a validation set with 3,471 positives among 166,079 windows, even a small accompanying increase in the fraction of negatives flagged can add hundreds of false positives. For the six-expert baseline studied here, seed 3 detects 2,251 positives and flags 766 negatives at its best validation F1. These counts give a concrete question for a new model: how many of the remaining 1,220 positives can it recover, and what happens to the windows that the baseline already classifies correctly?
+Transferring a trained EEG classifier to a hospital also transfers a decision rule. At Tiantan, the highest AUROC in our study was 97.39\%. At the threshold selected on Xiehe validation data, the same model achieved only 28.67\% precision. The ordering of the scores alone tells a reader little about the number of windows a reviewer would need to inspect.
 
-The baseline combines five regional representations and a global representation that summarizes evidence shared across regions. Its frozen encoders have access to temporal structure inside the window. Their final classifier outputs, however, summarize each window with a single pair of logits. Two windows can receive similar scores even if one contains a short interval of concentrated evidence and the other contains moderate evidence throughout. Reweighting time segments before combining experts gives the classifier a way to distinguish those situations. Whether those distinctions help on observed positive and negative examples is an empirical question.
+Recent benchmarks compare EEG representations across tasks, montages and adaptation protocols \citep{eegfm,neuroatlas}. We study a complementary question. For a single binary window classification task, which conclusions from source validation persist when the model, input adapter and threshold travel together? We extend an earlier six-expert comparison \citep{cad} to include image backbones, temporal classifiers and frozen and fine-tuned EEG encoders. We report the source performance of the exact checkpoints applied at each hospital.
 
-Our model learns a temporal readout and then estimates a margin correction from differences between windows. A training positive is compared with earlier negatives drawn from its own acquisition group. Restricting the comparison removes a simple shortcut: the identity of that group is the same for both members of the pair. Within each group we retain negatives spanning the observed regional risk scores. This supplies examples from several parts of the score distribution even when a training batch contains few useful comparisons. Group membership is available from the training manifest. The fitted classifier takes only the EEG window at inference.
+A second question concerns the unit of independence. EEG windows from a common subject can appear on both sides of a split, inflating estimates of performance on unseen subjects \citep{brookshire2024}. Here, different hospital manifests even contain some byte-identical inputs. We report how the scores change when we remove exact matches and when we remove the entire recording directory that contains them. The audit cannot establish patient identity.
 
-A historical negative creates a second question. Between its arrival and its use in a comparison, the parent classifier may have changed. Its original score can also reflect training-time dropout. Recomputing that score costs another forward pass through the parent readout. We therefore distinguish the performance of the full model relative to the six-expert baseline from the incremental value of recomputing scores. Separate case-only, control-only, both-side and collection-time fits make the latter comparison possible.
+Our comparison yields three observations. First, the leading standalone backbone on Xiehe differs from the one with the highest external mean under the same five-seed selection rule. Second, the advantage of fine-tuning over linear probing varies substantially by hospital. Third, removing one Chifeng recording directory changes the level of performance much more than the gap between the two six-expert models.
 
-The two seeds give different answers about score refresh, but agree on the overall comparison. F1 gains over baseline are 2.707 and 1.783 percentage points. Against collection-time scores, refreshing both sides changes F1 by $+0.228$ and $-0.182$ points. We also examine decisions at the same false-positive budget, compare the fitted correction with its immediate parent inside the same run, and vary the recordings used to select an operating point. We then test the locked checkpoints on every available window from four external hospitals. The source-validation and external results answer distinct questions about selection and transfer.
+\section{Benchmark Design}
+\label{sec:protocol}
+\paragraph{Prediction unit.}
+Each example has a binary label from the supplied manifest. We evaluate the positive class at the window level. The common input comprises the first 19 scalp channels and up to four seconds at a nominal 500~Hz. We truncate longer clips and pad shorter clips. We do not infer a clinical diagnosis or an event definition from the binary target.
 
-\section{Related Work}
-\paragraph{Fusing EEG representations.}
-EmBrace selects and combines intermediate representations from multiple EEG foundation models in a sample-dependent manner \citep{jia2026}. It motivates examining the information available before a source model's final logits. Our setting fixes the five source networks in advance. All are distilled regional experts from the EfficientNetV2-S family \citep{tan2021}, and all receive the same 19 channels. The unit over which our additional readout learns weights is a time segment within a particular source. A second stage compares labeled windows using representations from those same sources. We evaluate these stages only against controls that use the study's own data and training schedule.
+\input{source_table}
 
-\paragraph{Comparisons across batches.}
-Cross-batch memory retains embeddings to increase the set of examples available for metric learning \citep{wang2020}. In our implementation each stored negative carries several quantities with different aging properties. The frozen feature coordinates are stable, while the scalar margin from the trainable parent can drift. The remaining descriptor coordinates can also depend on the state at collection. Our four refresh policies change which parent margins are recomputed and keep the stored negative descriptors and ordering keys fixed. Consequently, this experiment specifically tests the value of fresh scalar reference scores under this memory policy.
+\paragraph{Source data and training.}
+The Xiehe manifest contains 731,610 training windows (190,413 positive) and 166,079 validation windows (3,471 positive). Each epoch draws 19,355 negatives and 645 positives. We use 156 batches of 128 and keep the last 32 examples, giving 157 optimizer steps. The shared training schedule uses AdamW \citep{adamw} with base learning rate $5\times10^{-4}$ and weight decay 0.01. The focal loss uses $\alpha=0.85$ and $\gamma=2$ \citep{lin2017}. Some models have additional objectives. Equal draw counts leave substantial differences in pretraining, input resolution, supervision and computational cost.
 
-\paragraph{Estimating a readout with accumulated statistics.}
-RanPAC uses fixed representations, a random projection and accumulated statistics in continual learning \citep{mcdonnell2023}. Our readout accumulates curvature and residuals of a pairwise logistic comparison. Its inputs are interpretable score summaries and frozen feature coordinates. A small linear system can be updated using only previously observed comparisons, which is convenient when the optimizer schedule is part of the experimental control. The study addresses binary classification under a fixed stream of draws, and makes no claim about forgetting across tasks.
+\paragraph{Model families.}
+We evaluate three regional expert models, eleven image backbones, eleven classifiers trained from scratch, seven fine-tuned EEG encoders and ten linear probes (Table~\ref{tab:source}). A configuration specifies the encoder, input adapter and readout. For example, the same LEAF weights with a frozen linear readout and with a trainable encoder define two configurations. Appendix~\ref{app:inputs} documents differences in sampling rate, normalization and channel mapping.
 
-\paragraph{Interpreting comparisons across EEG models.}
-EEG-FM-Bench examines how standardized protocols affect comparison of EEG representations \citep{xiong2026}. Here the same manifest, source checkpoints, sampled windows and order of batches can be verified for each paired run. A separate issue is optimization against the validation criterion itself. Repeated model selection can favor a method that happens to suit the data used to judge it \citep{cawley2010}. We use the historical grid as the primary comparison, then ask how conclusions change when the operating point is transferred across recording folders. This second analysis still inherits the original choice of architecture.
+\subsection{Selection on Xiehe}
+For a score $p$ we predict positive if $p>t$, using the grid $\mathcal T=\{0.05,0.10,\ldots,0.95\}$. We compute positive-class F1 as $2\mathrm{TP}/(2\mathrm{TP}+\mathrm{FP}+\mathrm{FN})$. In a threshold tie we keep the smallest cutoff. We compute area under the receiver operating characteristic curve (AUROC) and average precision (AP) from continuous scores. We include precision and recall to describe decisions at low prevalence \citep{saito2015}.
 
-\section{Six Experts and a Temporal Readout}
-\subsection{The shared six-expert model}
-Figure~\ref{fig:architecture} follows one window from its five frozen representations to the corrected output. Each example is a window $x\in\mathbb{R}^{19\times 2000}$ with binary target $y$. For regional source $r\in\{1,\ldots,5\}$, write $h_r\in\mathbb{R}^{128}$ for its frozen representation and $\ell_r\in\mathbb{R}^2$ for its logits. The roles are frontal, left temporal, right temporal, centro-parietal and occipital. The names identify the sources of the distilled weights. In this implementation the loader passes the full 19-channel input to each source. A score assigned to a regional expert therefore does not establish localization to electrodes in that region.
+\paragraph{Two source comparisons.}
+For every configuration we maximize F1 over the first 20 epochs and $\mathcal T$ for seeds 3 and 42. We keep the earliest epoch in a tie. For 38 configurations with five complete 30-epoch histories, we also select the epoch of maximum AP, keeping the later epoch in a tie. We choose the F1 threshold only at that epoch. These runs use seeds 0, 1, 2, 3 and 42. The comparisons reuse histories and differ in budget, selection criterion and seed set. The validation split guided model development, so its estimates are subject to selection bias \citep{cawley2010}.
 
-A two-layer Transformer takes the five regional representations as tokens with learned positional embeddings. Its normalized tokens are averaged to form a global representation $h_6$ and a classification head produces $\ell_6$. A separate dense router takes the concatenation of all six representations. Its six logits are divided by temperature 2 before softmax, producing weights $\pi_r(x)$. The baseline logits are
-\begin{equation}
-  \ell_{\mathrm{base}}(x)=\sum_{r=1}^{6}\pi_r(x)\ell_r(x).
-\end{equation}
-The routing input uses a detached copy of $h_6$. The global expert still receives gradients through its classifier and the baseline supervision. During inference the six experts contribute through this same dense mixture. None of the four score-refresh policies changes how many experts a window requires.
+\subsection{Which checkpoint transfers?}
+\label{sec:transfer}
+For CAD-MOE and the six-expert baseline, archived predictions cover the F1-selected checkpoints. For the other 40 configurations, the available best checkpoint maximizes Xiehe AP over the full run. I2MOE9E uses 20 epochs and the remaining 39 use 30. We could recover earlier validation metrics even when the corresponding weights were unavailable. Of the 84 shared-seed checkpoints used for transfer, 62 come from after epoch 20. Table~\ref{tab:transfer} therefore starts with the Xiehe scores of the actual transferred checkpoints.
 
-\begin{figure*}[t]\centering
-\includegraphics[width=0.94\textwidth]{architecture.pdf}
-\caption{Six-expert prediction and the pair correction. The global expert takes the five regional representations as input. The temporal readout adjusts the experts' evidence before dense fusion. The correction projects a regional descriptor onto coefficients estimated from same-acquisition training pairs. The group and historical controls enter only during training.}\label{fig:architecture}
-\end{figure*}
+We hold the selected model and cutoff fixed across all hospitals. The main comparison pairs seeds 3 and 42 across all 42 configurations. The release also reports all available seeds for each model. For metric $M$, seed set $S$ and the four hospitals $\mathcal H$, the external mean is
+\[
+ \overline M=\frac{1}{|S|}\sum_{s\in S}
+       \frac{1}{4}\sum_{h\in\mathcal H} M_{s,h}.
+\]
+Each hospital receives equal weight. We compute seed-specific scores before averaging. Pooling counts would give Tiantan nearly half of the weight by window count.
 
-\subsection{Recovering temporal evidence}
-The frozen encoders expose an activation sequence with 63 temporal positions. For each regional source we keep eight consecutive segment means of its projected activations before LayerNorm. The segments have lengths $(8,8,8,8,8,8,8,7)$. Let $b_{rj}$ denote the pre-normalization vector and $q_j$ its segment length divided by 63. The reference $\sum_j q_j b_{rj}$ therefore accounts for the shorter last segment. Giving it one eighth of the mass would introduce a difference even before learning any preference for a particular segment.
+\input{weighting_rows}
+\input{transfer_table}
 
-The regional frozen classifier maps each normalized segment to a margin, the positive logit minus the negative logit. A trainable scorer for each region takes the segment's feature deviation from $h_r$, its margin, the margin relative to the region's window score, and the mean segment margin across regions. A hidden layer with 32 units produces a scalar $s_{rj}$, bounded to $[-3,3]$ by a scaled hyperbolic tangent. In the arm studied here the weights are normalized separately for each expert:
-\begin{equation}
-  \alpha_{rj}=\frac{q_j\exp(s_{rj})}{\sum_k q_k\exp(s_{rk})}.
-\end{equation}
-The final scorer layers start at zero. Initially all regions pool with the same length-based reference, regardless of how strongly an individual segment activates a source classifier.
+\section{Auditing the Hospital Manifests}
+\label{sec:audit}
+The original manifests contain 698,502 external windows (Table~\ref{tab:cohort}). We checked the raw 19-channel inputs before filtering or scaling. We took the first 2,000 samples per channel, padded short inputs with zeros, converted them to float32 and computed SHA-256 digests in channel order. We compared the bytes of all matching source and external windows. We defined the exclusions after inspecting the data and report all three views to show sensitivity to that decision.
 
-Let $N_r$ denote the source's projection normalization. The model adds the following shift to $h_r$:
-\begin{equation}
-  v_r=N_r\!\left(\sum_j\alpha_{rj} b_{rj}\right)
-       -N_r\!\left(\sum_j q_j b_{rj}\right).
-\end{equation}
-The regional logit update is the difference between the frozen classifier applied to $h_r+v_r$ and to $h_r$. This construction uses each classifier in the feature coordinates on which it was trained. It also yields an exact zero update when pooling weights equal their reference. A small network takes all five feature shifts and changes in segment mass and predicts a global margin adjustment bounded in magnitude by 1.5.
-
-The extended parent includes a separately supervised peak-shape readout. It uses activation maxima relative to mean and standard deviation, together with transformed location and scale features. This captures an aspect of within-window variation that can be lost in pooling. The final parent adds the router-weighted changes in the six expert logits to the peak-shape output. We use $m(x)$ to denote the resulting binary margin, immediately before the pair correction. All four memory variants share this parent design.
-
-\subsection{Supervision and gradient paths}
-The original core retains its training objective, including its task and global auxiliary terms. The additional components train on separate losses, with earlier branch outputs detached where they serve as references. The temporal allocation readout adds acquisition-weighted focal classification, a matched ranking term with coefficient 0.03 and a regional focal auxiliary term with coefficient 0.1 averaged over the five adjusted regional heads. The acquisition weights are computed from training-label frequencies within groups. The peak-shape and earlier readouts retain their own supervision.
-
-This division matters for attribution. Even with an identical stream of examples, the expanded model can use a label to supervise more than one output. The parent also has additional capacity to represent evidence within each expert. A comparison between the final model and the original baseline includes these changes. The simultaneous parent output measured during each fit provides a more local comparison for the analytic pair correction.
-
-\section{Within-Acquisition Pair Ranking}
-\subsection{Descriptors and matched controls}
-For each region the pair descriptor includes the first 32 coordinates of its frozen window representation and seven scalars. The first scalar is the adjusted regional window margin. The other six summarize the eight segment margins: their mean, population standard deviation, maximum, minimum, mean of the largest two values, and mean absolute change between adjacent segments. Concatenation gives $d(x)\in\mathbb{R}^{195}$. The last statistic distinguishes smoothly varying scores from scores that fluctuate across neighboring segments. Using six summaries keeps the matrix accumulated below small enough to solve repeatedly.
-
-We derive acquisition groups from the training path hierarchy and retain groups with at least 50 training windows of each label for the pair estimator. Nine groups meet that condition. The full dataset still trains the parent. A FIFO ring holds up to 2,048 previously drawn eligible negatives across all groups. For a current eligible positive we filter the ring to its own group and order the remaining negatives by their collection-time mean adjusted regional margin. For $N$ available controls we take $K=\min(16,N)$ positions. Their zero-based sorted indices are $\lfloor(j+1/2)N/K\rfloor$, for $j=0,\ldots,K-1$.
-
-Two details determine which labels can enter a comparison. First, negatives from the current batch are inserted only after its positives have been processed. If no earlier control meets the group criterion, that positive contributes no pair. Second, the ring is shared across groups. A group with more frequent negatives can occupy more slots, so matching does not equalize the number of comparisons supplied by different acquisitions. Group eligibility concerns unique manifest rows, whereas the pair counts we report concern sampled occurrences across epochs.
-
-\subsection{A regularized margin update}
-The parent produces a binary margin for each positive and negative. An online affine logistic calibration of this margin uses all sampled rows and maintains a slope $a$ and intercept. The intercept cancels in a pair difference. Given a positive and one selected negative, form the feature difference $u=d^+-d^-$ and margin gap $g=m^+-m^-$. Features are clipped coordinatewise to $[-32,32]$ before subtraction. Let $p=\sigma(\mathrm{clip}(ag,-12,12))$ be the estimated probability of ordering the pair correctly.
-
-At zero feature correction the residual for the preferred ordering is $1-p$ and its logistic curvature is $p(1-p)$. For every comparison the implementation accumulates
-\begin{align}
-  H &\leftarrow H + p(1-p)uu^\top,\label{eq:gram}\\
-  b &\leftarrow b + (1-p)u.\label{eq:rhs}
-\end{align}
-A pair with a strongly positive parent gap has a small residual. A pair ordered in the other direction contributes more to the right-hand side, scaled by its descriptor difference. These statistics retain evidence about which differences consistently accompany an under-ranked positive. The features and gaps are evaluated when the comparison occurs. Later changes in the parent do not retroactively change earlier terms in $H$ and $b$.
-
-After at least four positives have formed pairs, the estimator solves
-\begin{equation}
-    (H+nD)w=b,\label{eq:solve}
-\end{equation}
-where $n$ is the number of comparisons. The diagonal of $D$ is the empirical variance of each descriptor coordinate over eligible training draws, floored at $10^{-4}$. The diagonal penalty scales with both the number of pairs and feature variability. The solver uses FP64 sufficient statistics. It checks for new comparisons every eight batches and can finalize a pending update on entry to evaluation. Each solve uses accumulated information from the observed stream. It does not require a second pass over training pairs.
-
-At prediction time let $\mu$ be the mean clipped descriptor over eligible training observations. The correction to the margin is
-\begin{equation}
- \delta(x)=\mathrm{clip}\!\left(
-   \frac{2}{a}\tanh\!\left(\frac{(d(x)-\mu)^\top w}{2}\right),-6,6\right),
-\end{equation}
-with the same coordinatewise descriptor clipping understood. We add $\delta$ symmetrically to the two class logits as $(-\delta/2,+\delta/2)$. Until the ranker has collected sufficient comparisons, $\delta=0$. Once fitted, it needs only a descriptor from the current window and the saved coefficients and moments. No nearest-neighbor search, acquisition lookup or historical EEG is required to evaluate a new window.
-
-\subsection{Which reference margins should be refreshed?}
-The memory stores descriptors, a risk key and a scalar parent margin for each eligible negative. It also records the training row and epoch so that the original feature packet can be read again. During training a stored score can differ from the current parent's prediction because parameters have changed or because dropout was active. Replaying in evaluation mode removes the current dropout draw. Refreshing several controls augments the computation per eligible positive while preserving the optimizer step count.
-
-Table~\ref{tab:arms} describes the four variants. When case refresh is enabled, eligible positives are re-scored before both the marginal calibration update and the pair comparisons. When control refresh is enabled, the model re-scores the union of selected slots in the batch and stores their new margins. Reuse of a control can therefore benefit the next comparison until eviction. The risk key and existing descriptor stay as collected. The full method calls the current parent in evaluation mode without gradients and restores its previous training modes afterward.
-
-
-
-
-
-\input{benchmark}
-\section{Experimental Protocol}
-\subsection{Data and sampling}
-The input manifest contains 731,610 training windows (190,413 positive) and 166,079 validation windows (3,471 positive). The unit of prediction is one binary-labeled window. Training and validation contain different positive fractions, about 26.0\% and 2.09\%. In addition, the optimizer sees a sampled training distribution with only 645 positives in 20,000 draws per epoch. These three frequencies serve different purposes. The training manifest supplies the group-specific class counts used for matching, the validation class mix determines the operating characteristics on validation, and the sampled distribution determines how frequently the estimator encounters a positive in training.
-
-The loader retains the first 19 channels in their stored order. It divides each input by $10^{-3}$ in its stored numeric precision, then copies up to 2,000 samples per channel into a zero-initialized FP32 buffer. All paired six-expert runs share this preprocessing and the five frozen source checkpoints. The manifest provides validation recording folders but lacks a verified patient identifier. We retain the existing split for comparison with the historical protocol and separately examine the consequences of grouping by recording.
-
-The baseline samples 19,355 negatives and 645 positives without replacement within each epoch. Repeated appearances in different epochs are possible. It uses 156 full batches of 128 windows and one final batch of 32. With 20 epochs, each paired fit has 400,000 training draws and 3,140 AdamW updates. The learning rate is $5\times10^{-4}$, weight decay is 0.01, and the focal parameters are $\alpha=0.85$ and $\gamma=2$. Both the training and evaluation batch sizes are 128. Training uses FP32 with a per-process GPU memory cap of 4 GiB. The analytic solver has its own FP64 buffers.
-
-\subsection{Pairing and execution}
-We compare the baseline and four score-refresh policies at seeds 3 and 42. We check the frozen-file digests and the initialization hash for the trainable parameters shared with the original core. Two order checks are made per epoch: one records the sampled row indices, the other records their order after the batch sampler has been applied. All ten method--seed runs pass the formal configuration comparison and match the corresponding baseline sampler hashes for all 20 epochs. The original configuration permits nondeterministic GPU execution. An initialization or order match does not make independently trained arms bitwise-identical.
-
-The candidate caches frozen features to avoid recomputing the five convolutional networks for every repeated draw. Extraction includes the special packets for the original partial batches. For the final comparison we re-ran the selected candidate checkpoints using all six experts on the raw validation windows. The largest absolute discrepancies from cached probabilities were $9.30\times10^{-5}$ and $6.72\times10^{-5}$ for seeds 3 and 42. Zero decisions changed at the two selected thresholds. This check addresses execution differences at the operating point used for the headline claim.
-
-The strict baseline has 365,576 trainable parameters. The full model has 2,826,520, about 7.7 times as many, as well as the historical memory and analytic buffers. Additional head evaluations occur during score refresh. Matching the draw and optimizer budgets makes the comparison informative about reuse of the available examples. It does not match floating-point operations, elapsed training time or the number of times each representation is used in a supervised term.
-
-\subsection{Endpoint and model selection}
-We classify a window as positive when its score is strictly greater than the threshold. For the primary six-expert comparison we scan the 99 thresholds at each epoch from 0.01 to 0.99 in steps of 0.01. We select the epoch and threshold that maximize positive-class window F1, $2\mathrm{TP}/(2\mathrm{TP}+\mathrm{FP}+\mathrm{FN})$, separately for every run. The reported mean averages the two seed-specific F1 values on the same validation windows. It is the performance summary of two training runs, with no prediction averaging across seeds. Average precision (AP) uses the complete ordering of scores and is reported separately.
-
-The validation split was inspected during method development. We preserve this endpoint to answer the narrow question about improvement under the original selection protocol. To understand sensitivity we also select epochs by AP, inspect the parent and corrected heads within the same run, constrain the number of false positives, and select operating points with recording folds held out. These sensitivity analyses revisit the same source cohort. The four-hospital test below uses separate manifests.
-
-\section{Results}
-\paragraph{Comparison across architectures.}
-Table~\ref{tab:benchmark} compares the local implementations on the same 166,079 Xiehe validation windows. On the common 19-threshold grid, the proposed readout reaches 72.03 mean F1, compared with 70.13 for the earlier I2MOE9E model, 69.64 for the strict six-expert baseline and 64.96 for ResNet-50, the strongest standalone backbone. The backbone scores describe the fixed training recipe. Pretraining, preprocessing and capacity differ across architectures. REVE Base, for example, uses recording-level normalization and 200\,Hz inputs. The paired six-expert comparison controls the frozen sources, initialization and draw order.
-\subsection{The combined model and the refresh ablation}
-On the original 99-threshold grid, the full method improves F1 over the strict baseline for each seed (Appendix Table~\ref{tab:main}). The mean increases from 69.787 to 72.032. The individual full-model results, 72.096 and 71.967, lie on opposite sides of 72. At the chosen checkpoints both models assign relatively high thresholds to their positive predictions, and the full model's selected threshold is 0.95 for both seeds. Threshold values cannot be compared as absolute measures of confidence across differently trained readouts.
-
-Most of the separation from baseline is already present with scores evaluated at collection time. That variant gains 2.222 points on average, leaving 0.023 points between it and the full model. The largest and smallest two-seed means among the four memory policies are about 0.073 points apart. Refreshing both sides produces the highest score for seed 3, whereas retaining the original scores produces the highest score for seed 42. Appendix~\ref{sec:components} traces the full gain through the fitted components and separates the acquisition-weighting and ranking objectives.
-
-The eligibility criterion limits the number of observations that can distinguish these policies. The full-model fits encounter 138 and 150 eligible positive draws, compared with 12,900 total positive draws per fit. Each eligible positive in these runs finds 16 controls, yielding 2,208 and 2,400 pairs by the end of training. The 16 comparisons share the same positive window and some negatives can be selected more than once. Treating thousands of pairs as independent positive examples would exaggerate the evidence available to estimate a refresh effect.
-
-\paragraph{Contribution of the pair correction within a run.}
-At the full model's selected epoch, evaluating its temporal parent on the same windows with a separately selected grid threshold gives a direct comparison between two outputs of one fit. The corrected head gains 0.756 and 0.559 F1 points over that parent for seeds 3 and 42. Allowing each output to select its own best epoch reduces the differences to 0.433 and 0.262 points. At the parent's own best epoch, the corrected score instead trails by 0.311 and 0.353 points. Choosing the epoch from one of the two heads can favor the chosen head. Reporting all three comparisons makes this dependence visible.
-
-Across the 20 epochs the corrected output exceeds its simultaneous parent's F1 in 18 epochs for seed 3 and 13 for seed 42. These checkpoints are successive states of a single training process. Their signs describe the trajectory and cannot be counted as independent replications. The size of the within-run correction is smaller than the full-model gain over the strict baseline. With the same parameter count and supervision, conditioning the temporal weights on the current window adds 0.16 F1 points on Xiehe and 0.03 across external sites relative to learned, fixed position weights (Appendix~\ref{sec:timecontrol}).
-
-\subsection{What happens to individual decisions?}
-Table~\ref{tab:episodes} gives the operating points underlying the F1 scores. For seed 3 recall rises by 6.68 points and precision falls by 1.94 points. For seed 42 recall rises by 4.06 points and precision falls by 0.81 points. The accuracy of both models rounds to approximately 99\%, reflecting the dominance of negative windows. Counts and class-specific rates show the trade-off more directly.
-
-\begin{table*}[t]\centering\small
-\caption{Raw-input operating points at the validation-F1-selected checkpoints. P, R, AP and AUROC are percentages. AP and AUROC use the score ordering across all validation windows.}\label{tab:episodes}
-\begin{tabular}{llrrrrrrrrrr}\toprule
-Seed & Model & Epoch & Threshold & TP & FP & FN & TN & P & R & AP & AUROC\\\midrule
-3 & Baseline & 2 & 0.81 & 2,251 & 766 & 1,220 & 161,842 & 74.61 & 64.85 & 75.25 & 97.72\\
-3 & Full & 5 & 0.95 & 2,483 & 934 & 988 & 161,674 & 72.67 & 71.54 & 74.73 & 98.45\\
-42 & Baseline & 5 & 0.82 & 2,321 & 822 & 1,150 & 161,786 & 73.85 & 66.87 & 75.68 & 97.82\\
-42 & Full & 4 & 0.95 & 2,462 & 909 & 1,009 & 161,699 & 73.03 & 70.93 & 75.61 & 98.43\\\bottomrule
-\end{tabular}
-\end{table*}
-
-Net counts can hide changes in both directions. We joined the two decision vectors in validation order, checking label equality before the comparison. For seed 3 the two models agree on 2,219 positive windows that they detect and 956 that they miss. The full model recovers 264 additional positives while losing 32 detected by the baseline. On negative windows it adds 274 false positives and removes 106. The corresponding seed-42 changes are 225 positives recovered and 84 lost, with 281 new false positives and 194 removed. Thus the larger recall gain for seed 3 reflects both more recoveries and fewer losses among baseline detections.
-
-\paragraph{A fixed false-positive budget.}
-To distinguish a change in ranking from a willingness to issue more alerts, we keep the selected checkpoints and examine every threshold on the original grid. For each seed we take the lowest full-model threshold whose number of false positives is at most the baseline count. We evaluate that threshold on the same validation windows. This is a retrospective operating-point analysis, with no refit or interpolation between grid thresholds.
-
-For seed 3 the baseline budget is 766 false positives. At 0.96 the full model still produces 814, so the first feasible grid point is 0.97. It detects 2,279 positives and flags 670 negatives, gaining 28 true positives while using 96 fewer false positives than the baseline. For seed 42 the first feasible threshold is 0.96, giving 2,338 true positives and 725 false positives against a budget of 822. The gain in detections is 17 with 97 fewer false positives. At these thresholds the full model's F1 is 71.00 and 71.56. The 72.032 mean describes a more permissive operating point. Most of the gain in detections at that point is coupled to a higher alert count.
-
-
-
-The difference in the spacing of points in Figure~\ref{fig:budget} is consequential. For seed 3, moving the full model from 0.95 to 0.97 removes 264 false positives but also loses 204 true positives. A common numeric threshold for both models would mix differences in score scale with differences in ordering. A common count budget makes the desired error constraint explicit. The grid leaves some of that budget unused in both seeds, so this calculation is conservative about attainable recall between adjacent grid values.
-
-\subsection{Dependence on the checkpoint criterion}
-Figure~\ref{fig:curve} follows the best grid F1 at each epoch. A comparison at the same epoch favors the full model over the strict baseline in all 20 epochs for each seed. Median same-epoch gains are 2.03 and 2.57 points, respectively. The final-epoch scores are 69.80 and 70.93 for the full model, compared with 68.46 and 68.65 for baseline. Consequently, the direction of the paired difference persists at the end of training even though the 72-point mean depends on selecting an earlier checkpoint.
-
-
-
-AP answers a different question about the same scores. At the F1-selected epoch the full model has slightly lower AP for both seeds, despite higher AUROC and F1. If we choose the epoch by AP instead, the peak AP values for seed 3 are 75.53\% for baseline and 77.87\% for the full model. The corresponding values for seed 42 are 75.76\% and 77.28\%. Evaluating grid F1 at those AP-selected checkpoints gives 69.27 versus 71.46 and 70.15 versus 71.59. This comparison still uses validation to select the threshold, but shows how the conclusion about crossing a particular F1 target depends on which statistic selects the weights.
-
-\section{Sensitivity to the Recording Split}
-\subsection{Selection with recordings held out}
-Windows with nearby or related recordings may share properties. A bootstrap that draws windows independently would neglect that structure. We use the 72 full validation recording directories as grouping units and sample that many directories with replacement, counting all their windows. Baseline and candidate receive the same draw. Across 3,000 draws the central 95\% intervals for the F1 difference are $[0.972,5.319]$ and $[0.167,4.234]$ points. These intervals condition on the selected checkpoints and thresholds. They describe variability across these recording groups, and exclude uncertainty from training, architecture selection or transfer to new patients.
-
-To probe operating-point selection, we further partition the validation set into five stratified folds grouped by full recording directory. For each fold and each fit, we select both the epoch and the threshold on the other four folds. We then evaluate the held-out folder predictions at that choice and pool their confusion counts. The pooled F1 weights windows through the confusion counts and is generally different from the arithmetic mean of five fold F1s. No model is retrained in this exercise. All learned checkpoints and the choice of architecture already existed.
-
-\begin{table}[t]\centering\small
-\caption{F1 under alternative choices of windows and operating points. Each entry is baseline / full model. The exclusion keeps the primary thresholds fixed.}\label{tab:transfer}
-\begin{tabular}{lcc}\toprule
-Comparison & Seed 3 & Seed 42\\\midrule
-All validation windows & 69.39 / 72.10 & 70.18 / 71.97\\
-Recording-fold selection & 68.27 / 72.10 & 69.80 / 70.29\\
-Exclude shared names & 67.00 / 70.30 & 67.98 / 70.13\\\bottomrule
-\end{tabular}
+\begin{table}[ht]
+\centering
+\caption{External cohorts. The final two columns describe the recording-excluded analysis. Positives are counted by window.}
+\label{tab:cohort}
+\small
+\begin{tabular*}{\columnwidth}{@{\extracolsep{\fill}}lrrr@{}}
+\toprule
+Hospital & Original & Retained & Positive\\
+\midrule
+Xi'an & 219,711 & 219,521 & 504\\
+Qilu & 106,983 & 106,983 & 4,946\\
+Tiantan & 325,755 & 325,755 & 4,283\\
+Chifeng & 46,053 & 45,793 & 336\\
+\midrule
+Total & 698,502 & 698,052 & 10,069\\
+\bottomrule
+\end{tabular*}
 \end{table}
 
-For seed 3 the full model selects epoch 5 and threshold 0.95 on every four-fold selection subset. Its held-fold predictions therefore reproduce the primary result exactly. Seed 42 selects epoch 4 or 5 for four folds and epoch 18 for the fifth. The corresponding grid thresholds span 0.89 to 0.97. Its pooled held-fold F1 drops to 70.29, about half a point above the corresponding baseline (Table~\ref{tab:transfer}). Looking at the counts explains the reduction: the pooled full-model predictions contain 2,463 true positives and 1,074 false positives, compared with 2,462 and 909 in the primary analysis. Nearly all the change is on negative windows.
+\paragraph{Within and across sites.}
+We found no identical inputs between pairs of external hospitals or between external hospitals and Xiehe validation. Xi'an contained 190 redundant copies, all negative. We kept the first instance of each identical signal in both filtered views. Qilu and Tiantan had no exact duplicates. In Xiehe validation itself, 166,079 windows correspond to 163,799 distinct signals. Eleven groups have conflicting labels. We keep the original validation set for all selection decisions.
 
-Across the five held folds, gains range from 1.33 to 7.10 points for seed 3 and from 0.014 to 1.24 for seed 42. When we also transfer a matched false-positive budget, seed 3 finds 110 additional positives and seed 42 loses 16. Appendix~\ref{sec:fold_detail} gives the fold and recording-overlap analyses.
+\paragraph{Chifeng and Xiehe training.}
+All 226 cross-manifest matches came from a single Chifeng recording directory. Five pairs had different labels. The matches included 89 of Chifeng's 440 positives. Excluding only these matches leaves 45,827 windows with 351 positives. Excluding the entire directory removes a further 34 windows, including 15 positives. We use the latter analysis in Table~\ref{tab:transfer} because adjacent windows may share recording characteristics. A directory is a proxy for a recording. Neither filter verifies patient separation.
 
-\paragraph{Cross-split recording names.}
-Three recording-directory basenames recur across splits. Removing their 2,582 validation windows (394 positives) leaves full-model F1 of 70.30 and 70.13, gains of 3.30 and 2.15 points over baseline at the original thresholds. A directory name only approximates patient identity.
+\paragraph{Was an identical input sampled?}
+We reconstructed downstream training draws through each selected epoch. For the two six-expert models we also checked the hashes of the original sample indices and batch orders. The CAD-MOE runs at seeds 3 and 42 saw 26 and 13 distinct matching windows, respectively. The baseline saw 12 and 20. All of those matched windows were negative under the Chifeng labels. These counts do not cover exposure during pretraining or regional expert fitting.
 
-\section{Transfer to Four External Hospitals}
-We evaluated all binary-labeled test windows supplied by Qilu, Tiantan, Chifeng and Xi'an (698,502 windows total). For each seed we locked the original Xiehe-selected checkpoint and threshold before external inference. All four sites used identical channel ordering, input scaling and window length. The model saw neither the hospital identifier nor its labels at prediction time. We used each hospital's labels only to evaluate the resulting scores. The mean for a hospital is the arithmetic mean of its two seed-specific window F1s.
-\input{external_summary}
-\section{Discussion and Conclusion}
-The experiments distinguish three decisions. Adding the entire temporal and pair-based readout increases F1 across both seeds. Applying the fitted pair correction to its immediate parent produces a smaller gain that depends on which head selects the checkpoint. Recomputing stale margins for that correction changes mean F1 by only 0.023 points and has opposite effects by seed. If training compute is constrained, collection-time scoring is already competitive on the observed data. The present comparisons do not determine whether the same choice would be best for a stream with more eligible positive windows or a faster-changing parent.
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{hospitals.pdf}
+\caption{Where performance changes across hospitals. Each point represents one configuration averaged over seeds 3 and 42 at the checkpoints of Table~\ref{tab:transfer}. Vertical offsets separate nearby points. High AUROC at Tiantan coexists with modest F1 at the transferred thresholds.}
+\label{fig:hospitals}
+\end{figure*}
 
-For an application with a false-alert constraint, the decision budget is as important as the architecture. At the primary operating points the full model adds 232 and 141 true positives. Within the strict baseline's false-positive budget on the same grid, the increases are 28 and 17. Both observations matter: the six-source readout improves the trade-off locally, and the headline recall gains are larger than the gains achievable at the original false-positive count. A window flagged twice in one episode could contribute two false positives here, so none of these counts is a rate of alerts per recording hour or per patient.
+\section{What Transfers Across Hospitals?}
+\subsection{Performance at the fixed source threshold}
+With the recording exclusion, CAD-MOE has the largest equal-site mean F1 (40.60\%) and AUROC (90.37\%). Its F1 exceeds the six-expert baseline by 2.85 percentage points and I2MOE9E by 2.92. Against the baseline, the two seed-specific differences are $+2.66$ and $+3.03$ points. The six-expert pair uses the same selection protocol. Comparisons with the other 40 configurations also reflect differences in checkpoint selection.
 
-The principal limitations are repeated selection on one development split, two training seeds, unequal model capacity and unverified patient identities. A prospective follow-up would verify patient identities and lock the target definition and alert policy before collecting data. A parameter- and compute-matched temporal parent trained without pair supervision would answer a different question: how much of the observed improvement can be purchased by capacity and additional supervised readouts alone? The two-seed F1 is 72.032 on the source validation set and 45.63 when each of the four external hospitals is weighted equally. The difference between these endpoints is central to interpreting the source result.
+Figure~\ref{fig:hospitals} shows why the mean alone is incomplete. CAD-MOE leads F1 at Xi'an, Qilu and Chifeng. At Tiantan, I2MOE9E reaches 42.14\%, the baseline 41.78\% and CAD-MOE 41.57\%. CAD-MOE has the highest AUROC at all four sites. Its Tiantan AP is 25.30\%, below the baseline's 27.69\%. The metrics emphasize different parts of the score distribution.
 
-\clearpage
+\begin{table}[ht]
+\centering
+\caption{CAD-MOE at threshold 0.95 (\%). Prevalence uses the retained cohort. The last three columns average the two seeds independently.}
+\label{tab:decisions}
+\small
+\begin{tabular*}{\columnwidth}{@{\extracolsep{\fill}}lrrrr@{}}
+\toprule
+Site & Prev. & Precision & Recall & AP\\
+\midrule
+Xi'an & 0.23 & 61.46 & 21.13 & 23.99\\
+Qilu & 4.62 & 62.39 & 65.22 & 62.98\\
+Tiantan & 1.31 & 28.67 & 75.59 & 25.30\\
+Chifeng & 0.73 & 37.58 & 19.49 & 21.23\\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+At Xi'an the two runs find 105 and 108 of 504 positives, while flagging 61 and 73 negatives. At Tiantan they find 3,228 and 3,247 of 4,283 positives, while flagging 7,988 and 8,125 negatives. A fixed threshold thus gives very different error profiles. For prevalence $\pi$, recall $r$ and false-positive rate $f$, precision equals $\pi r/[\pi r+(1-\pi)f]$. Prevalence varies more than twentyfold across the four sites, and recall varies as well (Table~\ref{tab:decisions}). A change in the class prior alone cannot explain those recall differences.
+
+\subsection{How much does the overlap matter?}
+Removing the matched windows lowers CAD-MOE's Chifeng F1 from 45.73\% to 29.60\%. Removing the whole directory reduces it to 25.61\%. Its AUROC changes from 94.65\% to 93.04\%. For seed 3 the directory contains 103 of the model's 159 true positives and only 23 of 123 false positives. For seed 42 the corresponding counts are 104 of 179 and 20 of 136. A small share of all windows can therefore contribute a large share of true positives.
+
+\begin{table}[ht]
+\centering
+\caption{F1 sensitivity (\%). Each row holds all scores and thresholds fixed. Both filtered rows remove Xi'an copies. The other exclusion concerns Chifeng alone.}
+\label{tab:sensitivity}
+\footnotesize
+\begin{tabular*}{\columnwidth}{@{\extracolsep{\fill}}lrrrr@{}}
+\toprule
+ & \multicolumn{2}{c}{Chifeng} & \multicolumn{2}{c}{Four-site mean}\\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Excluded & Base & CAD & Base & CAD\\
+\midrule
+None & 41.35 & 45.73 & 42.72 & 45.63\\
+Exact matches & 25.36 & 29.60 & 38.73 & 41.59\\
+Recording directory & 21.47 & 25.61 & 37.75 & 40.60\\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+CAD-MOE's equal-site F1 advantage over the baseline changes from 2.90 to 2.85 points (Table~\ref{tab:sensitivity}). Absolute performance is more sensitive to the exclusion than this paired contrast. The excluded recording contains 104 positives among 260 windows. The remaining Chifeng cohort contains 336 among 45,793. The change in case mix precludes interpreting the entire difference as memorization.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{adaptation.pdf}
+\caption{Fine-tuning minus frozen linear probing for six pretrained initializations. Each tick is one of five paired seeds. Lines span the observed differences and symbols show their means. Both configurations use AP-selected checkpoints. For each seed, the external contrast averages four hospital differences.}
+\label{fig:adapt}
+\end{figure*}
+
+\subsection{Source validation and model choice}
+In the 20-epoch comparison, CAD-MOE reaches 72.03\% F1 and 98.44\% AUROC. ResNet-50 has the highest standalone F1 (64.96\%), while LowFormer-E2 has the highest standalone AUROC (96.83\%). The source F1 advantage of CAD-MOE over the strict six-expert baseline is 2.39 points on this 19-threshold grid.
+
+We next restrict attention to the 38 configurations with five complete 30-epoch runs. Here both validation and transfer use exactly the same AP-selected weights for a given configuration and seed. EfficientNetV2-S has the largest mean validation F1 (65.72\%), followed by ResNet-50 (65.59\%) and LowFormer-E2 (64.16\%). DenseNet-121 scores 63.04\% on validation and leads external F1 at $34.84\pm1.81$\%, ahead of ResNet-50 ($32.66\pm1.71$\%) and EfficientNetV2-S ($30.95\pm1.28$\%). The spreads are sample standard deviations across seeds. This change of order arises even within a single selection protocol.
+
+A similar reversal occurs among fine-tuned EEG encoders. BrainPro and CBraMod score 47.80\% and 39.89\% validation F1, respectively. Their external means are 17.46\% and 21.47\%. A search limited to the strongest validation model in each family would have omitted both DenseNet-121 and CBraMod.
+
+\subsection{Does fine-tuning help at every site?}
+We pair each of six pretrained initializations with its frozen linear probe at each seed. The two LEAF initializations share an architecture. All 30 pairs favor fine-tuning on Xiehe for both F1 and AUROC. Externally, all 30 favor fine-tuning in mean F1 and 29 in mean AUROC (Figure~\ref{fig:adapt}). The mean external F1 gain across these pairs is 8.04 points. It ranges from 3.88 points for LEAF-Pretrain to 13.69 for CBraMod when averaged by initialization.
+
+Qilu contributes a mean gain of 18.57 points across the 30 pairs. The corresponding gains are 8.50 at Tiantan, 3.17 at Chifeng and 1.93 at Xi'an. Every pair improves F1 at Qilu and Tiantan. Only 25 of 30 pairs improve it at each of the other two hospitals. A positive average across sites can hide a reversal at an individual site.
+
+This comparison changes the readout as well as the trainability of the encoder. BrainPro pools temporal tokens for probing and retains them in the fine-tuned head. LEAF uses a flattened trainable head in fine-tuning. We exclude REVE from this contrast because the fine-tuning study has only three completed seeds and uses a different normalization rule. These are comparisons of fitted configurations. A causal estimate of updating encoder weights would require a matched head and an otherwise identical training procedure.
+
+\subsection{Sensitivity to the selection criterion}
+For each of the 190 five-seed runs we also maximized validation F1 over all 30 epochs. Relative to selecting the epoch by AP, this increased validation F1 in 72 runs and left it unchanged in 118. The average increase was 0.19 points and the maximum was 2.41 points. Maximizing on the same grid guarantees a nonnegative change. This calculation uses validation summaries alone. Estimating how these alternative thresholds and checkpoints transfer would require additional saved weights.
+
+\subsection{How much does hospital weighting matter?}
+The choice of denominator determines the question that the evaluation answers. Averaging the four F1 scores gives each hospital the same weight. Alternatively, we can sum true positives, false positives and false negatives across hospitals, compute a single F1 for each seed and then average the two seed scores. The pooled estimate puts greater weight on cohorts with more positives and positive predictions.
+
+\begin{table}[ht]
+\centering
+\caption{Sensitivity to hospital composition (F1, \%). The first five rows average the included sites equally. The last row pools counts across all four hospitals. CAD denotes CAD-MOE, Base the six-expert baseline, I2 the I2MOE9E model and DN DenseNet-121.}
+\label{tab:weighting}
+\footnotesize
+\begin{tabular*}{\columnwidth}{@{\extracolsep{\fill}}lrrrr@{}}
+\toprule
+Scoring set & CAD & Base & I2 & DN\\
+\midrule
+\WeightingRows
+\bottomrule
+\end{tabular*}
+\end{table}
+
+In Table~\ref{tab:weighting}, pooling reduces the gap between CAD-MOE and the six-expert baseline from 2.85 to 0.80 points. Qilu and Tiantan together account for 9,229 of 10,069 retained positives. The F1 gap at Tiantan slightly favors the baseline. This helps explain why the estimated benefit is smaller when we pool counts.
+
+We also omitted each hospital in turn and recomputed the equal-site mean without retraining. CAD-MOE had the largest three-hospital mean among the 42 configurations for both seeds in each of the four comparisons. Excluding Chifeng entirely leaves a mean F1 of 45.59\% for CAD-MOE and 43.18\% for the baseline. The difference therefore persists even when the comparison uses no data from the hospital with exact training matches. These overlapping subsets are a sensitivity analysis on four sites, with no independent replication implied.
+
+\section{What Changes Within CAD-MOE?}
+\label{sec:cad}
+The highest scoring configuration builds on five frozen regional EfficientNetV2-S sources and one global Transformer expert. Each source processes all 19 channels. The regional designations refer to the distilled source weights. For each window $x$ the baseline combines two-class expert logits $\ell_r(x)$ with dense weights $\pi_r(x)$ from a router over the six representations,
+\[
+   \ell_{\mathrm{base}}(x)=\sum_{r=1}^{6}\pi_r(x)\ell_r(x).
+\]
+Three additions change the evidence entering the final decision. A supervised correction uses expert scores and activation statistics. A temporal readout learns how much weight to give eight consecutive segments of each regional activation sequence. A final correction uses pairwise comparisons within training acquisition groups. Appendix~\ref{app:method} gives the full estimator.
+
+\paragraph{Matching negatives during training.}
+For each eligible positive the model selects at most 16 earlier negatives from the same group in a shared queue of capacity 2,048. It samples positions across the ordered regional margins. A pair contributes a difference of 195-dimensional descriptors and a logistic residual based on the current margin gap. The estimator accumulates curvature and residual terms and solves a regularized linear system. Once fitted, the coefficients score a window without a group identifier or any past EEG windows. The assignment of groups during training uses metadata unavailable to most comparison models.
+
+\paragraph{What metadata provides.}
+Historical pairs let the estimator compare examples that share a training acquisition group, even if the minibatch lacks a suitable negative. This draws on ideas from pairwise ranking and cross-batch memory \citep{burges2005,wang2020}. The restriction to a common group changes which examples enter the correction. Only nine training groups meet the count requirement. The underlying classifier still trains on draws from the whole manifest.
+
+\paragraph{Component controls.}
+To isolate parts of the six-expert pipeline, we use the original ablations on a separate grid of 99 thresholds. These ablations hold the training draws and initialization of the shared parameters fixed within seed. On that grid the baseline has 69.79\% Xiehe F1 and the full model has 72.03\%. The first supervised correction contributes 1.86 points along the fitted sequence. The within-acquisition comparison contributes 0.28 points after the temporal and auxiliary branches have been added. Refreshing the stored scalar scores contributes about 0.01 further points on raw replay (Appendix~\ref{sec:components}). The order of the additions matters. The full model has 2.83 million trainable parameters compared with 0.37 million in the baseline. The combined improvement cannot be assigned to the pair estimator alone.
+
+\paragraph{A capacity-matched temporal control.}
+In two new pairs of fits we replaced the scorer's window-specific inputs with fixed position vectors, retaining the same parameters and draw order. On the original 99-point protocol, the dynamic scorer gained 0.16 points on Xiehe. On the full external manifests its mean difference was only 0.03 points, with opposite signs across the two seeds (Appendix~\ref{sec:timecontrol}). This control leaves open how much of the benchmark advantage depends on adapting the temporal weights to each window.
+
+\section{Limitations and Conclusion}
+The target is a supplied binary label. We cannot verify that the hospitals used identical labeling procedures, and the available identifiers cannot establish independence by patient. An exact match audit also misses adjacent segments, near duplicates and possible pretraining overlap. The recording exclusion is a retrospective sensitivity analysis. Its retained set should be distinguished from a prospectively locked test cohort.
+
+We release no identifiers or raw signals. The available records do not document a common annotation protocol, participant demographics, or permission for public redistribution of the recordings. The aggregate release supports numerical checks. Independent replication of the prediction pipeline requires authorized access to the data and weights.
+
+The two shared seeds permit descriptive comparisons across all configurations. Differences between seeds reflect training variability on the same recordings and cannot quantify uncertainty across patients or hospitals. The common schedule may be poorly suited to some architectures. The loss, readout, pretraining, available checkpoints and preprocessing also limit what a rank can establish about a model family.
+
+Three reporting choices help interpret these results. First, show the source score of the checkpoint actually transferred. Second, report the decisions made by the fixed threshold alongside ranking metrics. Third, account for how many positive examples a recording exclusion removes. At Chifeng a single directory accounts for fewer than one percent of windows and almost one quarter of the positives. That imbalance explains why even a small overlap warrants a separate analysis.
+
 \section*{Impact Statement}
-The model classifies individual EEG windows. The observed gains in sensitivity are accompanied by extra false positives at the F1-selected thresholds. Using these results to guide clinical decisions would require a clinically validated target definition, patient-level evaluation and an assessment of the consequences of alerting on consecutive windows. The release provides aggregate validation statistics and code. Recording identifiers and waveforms remain with the data custodians.
+A benchmark can influence which EEG classifiers researchers pursue. The cost of a missed positive window and the workload of reviewing a flagged window depend on the task. Consecutive detections may describe the same event. Clinical evaluation would require a validated target, a patient-level protocol, and measurements of missed events and alerts per recording. We release aggregate counts and scores while withholding individual recordings, paths and predictions.
 
 \section*{AI Disclosure Statement}
-An OpenAI coding assistant helped examine the implementation and run records, locate literature, draft the manuscript, generate figures and package the reproducibility material. The decision-overlap and threshold-budget analyses use stored validation predictions. External and expert-activity tables summarize model outputs on the original manifests. This public preprint awaits independent review by the project authors.
+An OpenAI coding assistant helped implement and run the evaluation, audit overlaps, analyze results, identify literature, prepare figures and draft this preprint. The metrics use stored model predictions and supplied labels. Automated checks recomputed counts and compared the tables with aggregate records. The project authors still need to review the analysis, citations and manuscript before submission.
 
 \bibliography{references}
-\bibliographystyle{icml2026}
-
+\bibliographystyle{icml2027}
 \clearpage
 \appendix
 \onecolumn
-\section{Reproducing the Tables}
-\begin{table}[t]\centering\small
-\caption{Score-refresh ablation on Xiehe. Validation F1 in percent. Each run uses its own selected epoch and grid threshold. Differences between scores in the text are percentage points.}\label{tab:main}
-\begin{tabular}{lrrr}\toprule
-Training method & Seed 3 & Seed 42 & Mean\\\midrule
-Strict baseline & 69.390 & 70.184 & 69.787\\
-Collection-time scores & 71.869 & 72.150 & 72.009\\
-Refresh cases & 71.849 & 72.068 & 71.959\\
-Refresh controls & 71.939 & 72.099 & 72.019\\
-Refresh both & 72.096 & 71.967 & 72.032\\\bottomrule
-\end{tabular}
-\end{table}
-The released selected-checkpoint table contains the threshold, epoch, confusion matrix, AP and AUROC for each method and seed. The epoch table covers all 200 method--seed--epoch combinations. F1 is calculated from integer counts before conversion to percentages. The public verifier needs the Python standard library to check the counts, epoch-level selection, sampler agreement and source digests.
-
-The public operating-point file contains the two sets of 99 raw-input confusion-count pairs per seed and the decision-overlap counts at the selected thresholds. The accompanying script checks raw prediction files against the previously released counts before exporting these aggregates. The false-positive-budget comparison chooses the first feasible threshold in increasing grid order. Its counts can be recovered directly from the public file. Recreating per-window predictions requires authorized access to the original EEG, manifest and regional checkpoints.
-
-\begin{table}[h]\centering\small
-\caption{At the primary operating points, the number of windows that each model flags, by true label. All counts refer to the same 166,079 windows in each seed.}\label{tab:appendoverlap}
-\begin{tabular}{llrrrr}\toprule
-Seed & True label & Both & Base only & Full only & Neither\\\midrule
-3 & Positive & 2,219 & 32 & 264 & 956\\
-3 & Negative & 660 & 106 & 274 & 161,568\\
-42 & Positive & 2,237 & 84 & 225 & 925\\
-42 & Negative & 628 & 194 & 281 & 161,505\\\bottomrule
-\end{tabular}
-\end{table}
-
-The recording-fold analysis selects the first threshold tying for maximum F1 at a given epoch and the last epoch tying for maximum F1 across epochs. Each validation window contributes to exactly one held-fold confusion matrix. The folder bootstrap instead keeps one epoch and threshold per model fixed throughout the resamples. The false-positive-budget transfer uses the same fold-specific epochs and baseline operating points, then selects the lowest full-model grid threshold that satisfies the baseline count on the four selection folds. Fold-level selection and held counts for that analysis accompany the public results.
-\begin{table}[h]\centering\small
-\caption{Operating points transferred across validation recording folds. Each entry gives the epoch, threshold and held-fold F1 (percent). Each model chooses its operating point using the other four folds.}\label{tab:folds}
-\begin{tabular}{lcccc}\toprule
-& \multicolumn{2}{c}{Seed 3} & \multicolumn{2}{c}{Seed 42} \\
-Fold & Baseline & Full & Baseline & Full \\\midrule
-1 & 3 / 0.80 / 58.49 & 5 / 0.95 / 65.60 & 7 / 0.82 / 60.37 & 18 / 0.89 / 61.23 \\
-2 & 2 / 0.81 / 71.30 & 5 / 0.95 / 73.68 & 5 / 0.82 / 72.69 & 5 / 0.97 / 72.70 \\
-3 & 2 / 0.80 / 69.41 & 5 / 0.95 / 70.74 & 5 / 0.82 / 70.18 & 4 / 0.95 / 70.55 \\
-4 & 2 / 0.81 / 70.52 & 5 / 0.95 / 73.20 & 5 / 0.82 / 70.68 & 5 / 0.97 / 71.92 \\
-5 & 7 / 0.82 / 72.72 & 5 / 0.95 / 76.45 & 5 / 0.82 / 74.68 & 4 / 0.95 / 75.48 \\
-\bottomrule\end{tabular}
-\end{table}
-
+\input{adapters}
 \clearpage
-\section{Model and Operating-Point Diagnostics}
-Algorithm~\ref{alg:update} describes the full training step. The descriptors and risk key of a negative retain their collection-time values. Only the selected negative's scalar parent margin is overwritten when it is refreshed. Table~\ref{tab:arms} identifies which inputs change in each separately trained arm.
-\begin{table}[htbp]\centering\small
-\caption{Source of the scalar margins when a pair is formed. Each arm is trained from the same shared initialization for a given seed.}\label{tab:arms}
-\begin{tabular}{lll}\toprule
-Arm & Positive margin & Negative margin\\\midrule
-Collection time & As collected & As collected\\
-Refresh cases & Current parent & As collected\\
-Refresh controls & As collected & Current parent\\
-Refresh both & Current parent & Current parent\\\bottomrule
-\end{tabular}
-\end{table}
-\begin{algorithm}[htbp]
-\caption{One training batch in the full method}\label{alg:update}
-\begin{algorithmic}[1]
-\STATE Compute parent outputs and descriptors for the batch.
-\FOR{each eligible positive in the batch}
-  \STATE Select prior same-group controls at risk quantiles.
-\ENDFOR
-\STATE Re-score eligible cases and selected control slots with the current evaluation-mode parent.
-\STATE Update the calibration statistics using the batch.
-\FOR{each selected case--control pair}
-  \STATE Accumulate its contributions to $H,b$ in Eqs.~\ref{eq:gram}--\ref{eq:rhs}.
-\ENDFOR
-\STATE Insert the batch's eligible negatives into the ring.
-\STATE Update coefficients when due using Eq.~\ref{eq:solve}.
-\STATE Apply the scheduled parent optimizer update.
-\end{algorithmic}
-\end{algorithm}
-\paragraph{Budget transfer and checkpoint selection.}
-Figure~\ref{fig:budget} uses the source-validation selected checkpoints. The dotted line fixes the number of false-positive windows at each baseline's operating point. For comparison, the recording-fold budget analysis selects operating points on other recordings, and allows a held fold to exceed its selection budget. Figure~\ref{fig:curve} gives the complete F1 trajectories behind checkpoint selection.
-\begin{figure}[htbp]\centering
-\includegraphics[width=0.90\textwidth]{operating_points.pdf}
-\caption{True positives attainable at the original threshold grid near the two chosen operating points. Dots are grid points, squares mark each model's F1-selected threshold, and the vertical line is the baseline false-positive count. The diamond is the full model's lowest grid threshold satisfying that budget. Connecting lines guide the eye. Only the marked grid points enter the analysis.}\label{fig:budget}
-\end{figure}
-\begin{figure}[htbp]\centering
-\includegraphics[width=0.54\textwidth]{epoch_f1.pdf}
-\caption{Best validation-grid F1 at each epoch. Dots mark the checkpoints used in the primary comparison. Each trace covers one training run.}\label{fig:curve}
-\end{figure}
-\section{Recording-Level Sensitivity}\label{sec:fold_detail}
-The pooled results conceal considerable differences between folds. For seed 3 the full model's advantage ranges from 1.33 to 7.10 points, with the largest gain on the fold where the baseline performs worst. For seed 42 all five held-fold differences are positive, but the smallest is only 0.014 points and the largest is 1.24. Both seeds use exactly the same recording partition. The contrasting gain ranges illustrate sensitivity to the trained model and its selected operating point as well as to the recording mix. Five overlapping selection subsets cannot establish a distribution of effects over independent cohorts. The appendix gives their selected operating points.
-
-\paragraph{Transferring the false-positive budget.}
-Using the same fold-specific epochs, we also matched the full model to the baseline false-positive count on the four selection folds. We then applied both thresholds to the held recordings. Across all held windows, seed 3 gained 110 true positives and issued 107 fewer false positives (F1 71.50 versus 68.27). Seed 42 lost 16 true positives and issued 113 fewer false positives (70.69 versus 69.80). The full model exceeded the baseline's false-positive count on two held folds for seed 3 and one for seed 42. Meeting a budget on the selection recordings thus gave neither a per-fold guarantee nor a consistent recall gain on held recordings.
-
-\subsection{A proxy for cross-split identity}
-The manifest contains ten repeated file-path rows and no exact training--validation path overlap. Three recording-directory basenames occur in both splits. A repeated basename can correspond to the same person, a reused naming convention or a different recording. Conversely, a person may appear under multiple names. We can test the effect of excluding these names while keeping the limits of this proxy explicit.
-
-The exclusion removes 2,582 validation windows, including 394 positives. These windows account for about 1.55\% of validation windows but 11.35\% of its positives. Holding the original thresholds and epochs fixed gives full-model F1 of 70.30 and 70.13 on the retained windows. The paired gains over baseline are 3.30 and 2.15 points. The absolute scores drop and the paired gains remain positive. Because F1 depends on class prevalence and because this subset can differ in difficulty, that drop alone cannot quantify leakage. Within the removed subset itself, the full model gains 12 and 6 true positives while adding 29 and 14 false positives. On the retained subset it gains 220 and 135 true positives, accounting for most of the net increase in detections. This decomposition is possible with fixed operating points because TP and FP counts add across disjoint sets. F1 is nonlinear, so analogous subtraction of two F1 scores does not identify the contribution of the excluded recordings. Verifying patient identity would require information outside the manifest.
-
-\section{External Test Protocol and Per-Seed Results}
-Each site manifest contained both target classes. We used every manifest row in its original order. Native batches contain 128 windows with a possible shorter last batch. The five frozen expert files were verified against the metadata of each of the four fitted models. The four fits share the same five convolutional backbones. During evaluation their last feature maps were computed once per batch, and each fit applied its own hooks, classification heads, router and fitted readout. A direct comparison recomputed the complete convolutional forward path on the first batch of every site partition and each partial final batch. It checked the final score, six routing weights and six expert scores against the shared-feature implementation.
-\input{external_detail}
-\clearpage
-\section{How the Six Experts Respond}
-\label{sec:activity}
-For each window we recorded the six dense routing weights and the six expert outputs before the final pair correction. We call the routing weight the expert's activation for this analysis. The weights sum to one across experts on a window. The positive-class expert score is the two-logit softmax output of one expert. Each expert has its own class distribution, so these six scores need not sum to one. The complete classifier also uses temporal and pair corrections. Neither a high weight nor a high score measures the causal importance of a brain region.
-
-Figures~\ref{fig:expertweights} and~\ref{fig:expertscores} group windows by true label, site and seed, keeping the two seeds separate. Each cell is a mean over all windows in that stratum. A negative-heavy hospital therefore cannot mask how an expert responds to its rarer positive windows. Figure~\ref{fig:expertdist} displays the median and interquartile range for each individual expert on positive windows. These intervals describe variation across windows, not uncertainty in a population mean. The accompanying aggregate file also contains the strict baseline, the denominator of each group, and the number of windows in which each expert had the largest weight.
-\input{activity_findings}
-\begin{figure}[htbp]\centering
-\includegraphics[width=.90\textwidth]{expert_routing.pdf}
-\caption{Class-conditional mean routing weights of the full model. Each row sums to 100\% before rounding. Xiehe is the source validation set. The remaining rows are the external hospitals.}\label{fig:expertweights}
-\end{figure}
-\begin{figure}[htbp]\centering
-\includegraphics[width=.90\textwidth]{expert_scores.pdf}
-\caption{Class-conditional mean positive-class score of each expert. A high score on true positives can coexist with a high score on negatives. Values are percentages.}\label{fig:expertscores}
-\end{figure}
-\begin{figure}[htbp]\centering
-\includegraphics[width=.90\textwidth]{expert_distributions.pdf}
-\caption{Routing-weight distributions for the six experts on true positive-class windows, including those the model misses. Points mark medians and whiskers span the 25th to 75th percentiles. The horizontal scale is shared across all panels.}\label{fig:expertdist}
-\end{figure}
-\input{time_control}
-\input{component_attribution}
+\input{method}
+\input{diagnostics}
 \end{document}

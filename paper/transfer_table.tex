@@ -1,0 +1,20 @@
+\input{transfer_rows}
+\begin{table*}[p]
+\centering
+\caption{Transfer of fixed Xiehe operating points (\%). Each pair gives F1 and AUROC, averaged over seeds 3 and 42. Only CAD-MOE and the six-expert baseline select by F1. The other rows select by AP. The four-site mean excludes Xiehe. Bold indicates the highest unrounded mean in a column. Xi'an and Chifeng use the exclusions in Section~\ref{sec:audit}.}
+\label{tab:transfer}
+\footnotesize
+\setlength{\tabcolsep}{1.3pt}
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}l*{12}{r}@{}}
+\toprule
+ &\multicolumn{2}{c}{\textbf{Xiehe}}&\multicolumn{2}{c}{\textbf{Xi'an}}&\multicolumn{2}{c}{\textbf{Qilu}}&\multicolumn{2}{c}{\textbf{Tiantan}}&\multicolumn{2}{c}{\textbf{Chifeng}}&\multicolumn{2}{c}{\textbf{Four-site mean}}\\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(lr){6-7}\cmidrule(lr){8-9}\cmidrule(lr){10-11}\cmidrule(lr){12-13}
+Configuration & F1 & AUROC & F1 & AUROC & F1 & AUROC & F1 & AUROC & F1 & AUROC & F1 & AUROC \\
+\transferrows
+\bottomrule
+\end{tabular*}
+\par\smallskip
+\begin{minipage}{\textwidth}\footnotesize
+* Local variants. The rows follow Table~\ref{tab:source}. Each configuration uses one threshold per seed at all hospitals. Regional expert names describe the source of the weights. Each frozen regional encoder receives all 19 electrodes.
+\end{minipage}
+\end{table*}

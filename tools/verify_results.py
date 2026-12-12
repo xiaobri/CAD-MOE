@@ -7,7 +7,8 @@ from collections import defaultdict
 from pathlib import Path
 from statistics import mean
 
-from benchmark_table import render as render_benchmark
+from benchmark_table import verify_archive
+from transfer import verify as verify_transfer
 from component_report import render as render_components
 from time_control_report import table as temporal_table, verify_public as verify_temporal_control
 
@@ -170,7 +171,8 @@ def main():
         for k in ("tp", "fp", "tn", "fn"):
             check(proof["raw_metric"][k] == int(row[k]), "Raw confusion matrix differs")
 
-    check(render_benchmark() == (ROOT / "paper/benchmark_rows.tex").read_text(), "Table 1 differs from its counts")
+    verify_archive()
+    verify_transfer()
     temporal = csv_rows("time_control_sites.csv")
     verify_temporal_control(temporal, json.loads((RESULTS / "time_control_protocol.json").read_text()))
     check(temporal_table(temporal) == (ROOT / "paper/time_control_rows.tex").read_text(),

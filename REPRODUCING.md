@@ -1,20 +1,22 @@
-# Reproducing the comparison
+# Reproducing the five-hospital benchmark
 
-## Verify the numbers from a clean checkout
+## Check the release without EEG or PyTorch
+
+Run from the repository root with Python 3.10 or later.
 
 ```bash
 python3 tools/verify_results.py
+python3 tools/transfer.py --write
+git diff --exit-code -- paper/source_rows.tex paper/transfer_rows.tex paper/weighting_rows.tex results/transfer/tables.md
 ```
 
-This recalculates F1 from the four confusion counts, verifies checkpoint selection over all 20 epochs, checks the sample-order hashes, compares initialization of shared parameters and checks the released source hashes. It uses only aggregate results. Scores in the CSVs are fractions. The manuscript reports percentages, and differences are in percentage points. AUPRC in the CSVs is scikit-learn average precision. Paired bootstrap intervals condition on the selected epochs and thresholds.
+The first command checks the 42-configuration study and the original six-expert controls. The second regenerates the LaTeX rows of Tables 1, 2 and 6 plus the [browsable comparisons](results/transfer/tables.md). Omit `--write` to check the current tables in place. The standard-library verifier selects the source checkpoints from 5,970 epoch summaries, checks the external operating points and confusion counts, then recomputes the seed means and sample standard deviations. The [data dictionary](results/transfer/README.md) defines all three evaluation views. Source AUROC and AP and site-level AUROC and AP enter these checks as aggregate observations. Recomputing them from first principles requires private scores.
 
-## Rebuild the main benchmark table
+The release contains aggregate results for the full benchmark and the original six-expert research implementation. The training, replay and ablation instructions below cover those six-expert models. Repeating the other configurations also requires their respective implementations, pretrained weights where applicable and authorized access to the source and hospital data. The [input adapter descriptions](paper/adapters.tex) and [model references](results/transfer/models.csv) document the comparison.
 
-`python3 tools/benchmark_table.py` checks Table 1 against public confusion counts. Add `--write` to regenerate its LaTeX rows. [Table source](paper/benchmark.tex) · [Numeric rows](paper/benchmark_rows.tex)
+## Historical controls
 
-Panel A uses the first 20 epochs of each run, seeds 3 and 42, batch 128, 20,000 draws per epoch and a learning rate of 0.0005. The standalone runs were scheduled for 30 epochs. The selection window ends at epoch 20 for every model. Each record in [benchmark_validation.csv](results/benchmark_validation.csv) gives the epoch's best F1 on 19 thresholds, 0.05 through 0.95, and the four corresponding window counts. For `source_f1_19`, select the highest F1 across the 20 epochs for each model and seed, taking the earliest epoch on a tie. The EEGNet and ACTNet-S rows use the local enlarged configurations. The EEG Transformer has four temporal patch-attention layers. REVE Base uses recording-level channel normalization and resampling to 200 Hz. ConvNeXt-L predicted positive on 165,932 and 166,079 of 166,079 windows at its two selected operating points, which accounts for its low F1.
-
-Panel B uses one source operating point per model and seed across all five hospitals. For the five archived batch-32 backbones, `external_ap19` selects the highest Xiehe average precision in 20 epochs and its corresponding source F1 threshold. The external confusion counts are in [benchmark_external.csv](results/benchmark_external.csv). For the batch-128 six-expert pair the original [selected checkpoints](results/selected.csv) and [external records](results/external_sites.csv) use best Xiehe F1 on 99 thresholds. The public table check matches epoch and cutoff across sites, recomputes F1 for every cell and checks cohort sizes and positive counts. Means use full-precision seed scores. The external mean weights the four external hospitals equally.
+`python3 tools/benchmark_table.py` checks the archived 16-model comparison. The source records in [benchmark_validation.csv](results/benchmark_validation.csv) use the 19-point grid. The five [historical backbone tests](results/benchmark_external.csv) used batch 32. The [six-expert tests](results/external_sites.csv) used a 99-point grid and all external windows. For the current transfer study we used the batch-128 backbones and replayed the verified six-expert scores at their Xiehe 19-grid operating points. The older files remain available to reproduce the original controls. The paired bootstrap intervals in those records condition on the selected epochs and thresholds.
 
 ## Run the code tests
 
@@ -97,7 +99,7 @@ python tools/operating_points.py --baseline "$CONTROL/formal/baseline" \
   --candidate "$STUDY/formal/fresh_both" --output reproduced_operating_points.json
 ```
 
-## Test the four other hospitals and summarize expert activity
+## Reproduce the original unfiltered six-expert evaluation and expert activity
 
 The external study evaluates the Qilu, Tiantan, Chifeng and Xi’an manifests. Each is under `$CZB_STORAGE/test-<site>-dataset` and contains the original window paths, binary target and stored mode. The original CSVs use the mode string `Val` even for these external tests. The evaluator uses the site collection prefix in the manifest to locate the waveform tree. It loads the four original best-F1 checkpoints from the private baseline and candidate folders above, validates the five frozen weights and uses the recorded Xiehe thresholds.
 
@@ -121,16 +123,14 @@ The public outputs contain aggregate metrics, manifest and checkpoint hashes, an
 
 ## Build the paper
 
-The paper uses the official ICML 2026 LaTeX style in preprint mode. The compiled PDF contains eight pages of main text. The manuscript figures and their aggregate source data are included. Build with a TeX Live installation and BibTeX, or with Tectonic.
+The [preprint](paper/main.pdf) uses the [official ICML 2027 style files](https://media.icml.cc/Conferences/ICML2027/styles/icml2027.zip) in preprint mode. The title, eight pages of main text, impact statement, AI disclosure, bibliography and appendix are in a single PDF. The released tables and vector figures are included. Compile from the repository root using either of these commands.
 
 ```bash
-cd paper
-latexmk -pdf main.tex
-# Alternative
-tectonic main.tex
+(cd paper && latexmk -pdf main.tex)
+(cd paper && tectonic main.tex)
 ```
 
-To regenerate both figures from the epoch CSV and operating-point JSON, install matplotlib 3.10.9 in a plotting environment and run `python tools/figure.py` from the repository root. Run `python tools/study_figures.py` to regenerate the architecture diagram and all three six-expert figures. The conference supplies the style, bibliography style and companion files. [Official ICML 2026 style archive](https://media.icml.cc/Conferences/ICML2026/Styles/icml2026.zip)
+To regenerate the vector figures from public summaries, use Python 3.10 and matplotlib 3.10.9. Run `python tools/transfer_figures.py` for the two benchmark plots. The appendix uses `python tools/figure.py` for the epoch and operating-point plots and `python tools/study_figures.py` for the architecture and expert-activity diagrams.
 
 ## Compare window-conditioned and fixed temporal scores
 

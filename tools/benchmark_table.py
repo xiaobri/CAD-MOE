@@ -1,12 +1,10 @@
-"""Rebuild Table 1 from public, aggregate window counts (no model weights needed)."""
+"""Check the archived 16-model comparison from public, aggregate window counts (no model weights needed)."""
 from __future__ import annotations
 
-import argparse
 import csv
 from collections import defaultdict
 from math import isclose
 from pathlib import Path
-from statistics import mean
 
 ROOT = Path(__file__).resolve().parents[1]
 SEEDS = (3, 42)
@@ -41,14 +39,7 @@ def checked_f1(row: dict, site: str) -> float:
     return 100 * f1
 
 
-def table_row(method: str, values: list[float]) -> str:
-    cells = [f"{v:.2f}" for v in values]
-    if method == "fresh_both":
-        cells = [rf"\textbf{{{v}}}" if i == len(cells) - 1 else v for i, v in enumerate(cells)]
-    return " & ".join([MODELS[method], *cells]) + r"\\"
-
-
-def render() -> str:
+def verify_archive() -> None:
     histories = defaultdict(list)
     for row in read_csv("benchmark_validation.csv"):
         checked_f1(row, "xiehe")
@@ -68,13 +59,6 @@ def render() -> str:
         metric = "auprc" if protocol == "external_ap19" else "f1"
         selected[protocol, model, seed] = max(rows, key=lambda r: float(r[metric]))
 
-    source = []
-    for model in MODELS:
-        if model == "i2moe9e":
-            source.append(r"\midrule")
-        scores = [checked_f1(selected["source_f1_19", model, s], "xiehe") for s in SEEDS]
-        source.append(table_row(model, [*scores, mean(scores)]))
-
     operating_points = {(m, s): selected["external_ap19", m, s] for m in ARCHIVED for s in SEEDS}
     for row in read_csv("selected.csv"):
         if row["method"] in PAIRED:
@@ -93,33 +77,11 @@ def render() -> str:
                 raise ValueError(f"Unexpected external entry: {key}")
             transfer[key] = checked_f1(row, site)
 
-    def hospital_rows(models: tuple[str, ...]) -> list[str]:
-        lines = []
-        for model in models:
-            xiehe = mean(checked_f1(operating_points[model, s], "xiehe") for s in SEEDS)
-            hospitals = [mean(transfer[model, s, site] for s in SEEDS)
-                         for site in SITES if site != "xiehe"]
-            lines.append(table_row(model, [xiehe, *hospitals, mean(hospitals)]))
-        return lines
-
-    blocks = {"BenchmarkSource": source, "BenchmarkArchived": hospital_rows(ARCHIVED),
-              "BenchmarkPaired": hospital_rows(PAIRED)}
-    return "".join("\\newcommand{\\" + name + "}{%\n" + "\n".join(rows) + "\n}\n"
-                   for name, rows in blocks.items())
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--write", action="store_true", help="Update the LaTeX rows")
-    args = parser.parse_args()
-    rows = render()
-    path = ROOT / "paper/benchmark_rows.tex"
-    if args.write:
-        path.write_text(rows)
-    elif rows != path.read_text():
-        raise SystemExit("Table 1 differs from its aggregate counts; run with --write")
-    print("Verified Table 1 across 16 source models, 2 seeds and 4 external hospitals.")
+    expected_sites = {(m, s, h) for m, s in operating_points for h in SITES if h != "xiehe"}
+    if set(transfer) != expected_sites:
+        raise ValueError("Incomplete archived hospital coverage")
 
 
 if __name__ == "__main__":
-    main()
+    verify_archive()
+    print("Verified the archived 16-model comparison.")
