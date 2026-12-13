@@ -7,16 +7,40 @@ TCNet combines an EEG convolutional front end with dilated temporal convolutions
 \paragraph{Pretrained EEG models.}
 For the main 200 Hz representation we filter each window at 0.1--75 Hz, apply a 50 Hz notch and resample. Amplitude scaling assumes source values in volts. The common representation uses microvolts divided by 100. LEAF uses robust within-window scaling and spline interpolation to a 65-channel template. Only 19 channels were observed. ELM instead receives 20 bipolar derivations at 100 Hz from the same 19 electrodes. Its checkpoint was pretrained on five-second excerpts.
 
-Frozen probes use a fixed encoder in evaluation mode, normalization without learned affine parameters, dropout of 0.3 during training and one trainable linear layer. EEGPT uses an average reference at 256 Hz and ST-EEGFormer uses 128 Hz. We use encoder implementations from NeuroAtlas \citep{neuroatlas}. The BSR-VideoMAE-AS probe averages eight spectral video tokens. Replaying 16 Xiehe windows reproduced the stored BSR embeddings exactly. The REVE probe normalizes individual windows, whereas the earlier REVE fine-tuning experiment uses recording-level normalization.
+Frozen probes use a fixed encoder in evaluation mode, normalization without learned affine parameters, dropout of 0.3 during training and one trainable linear layer. EEGPT uses an average reference at 256 Hz and ST-EEGFormer uses 128 Hz. We use encoder implementations from NeuroAtlas \citep{neuroatlas}. The BSR-VideoMAE-AS probe averages eight spectral video tokens. Replaying 16 Xiehe windows reproduced the stored BSR embeddings exactly. The REVE probe normalizes individual windows, whereas the REVE fine-tuning configuration uses recording-level normalization.
 
 \paragraph{Expert configurations.}
-CAD-MOE and the strict six-expert baseline use the first 19 channels in stored order. They divide by $10^{-3}$ in the original precision, then truncate or zero-pad to 2,000 samples in FP32. The five frozen sources receive the same input. I2MOE9E uses the same five frozen sources and two trainable interaction experts. A dense router takes seven feature vectors, with interaction features detached on the router path during training. At evaluation, a softmax over the two fused logits supplies the positive-class probability. We replayed all five selected I2MOE9E checkpoints over the 166,079 Xiehe validation windows. F1 matched the archived values in every run. The largest absolute discrepancies in AUROC and AP were below $3\times10^{-7}$ and $2\times10^{-6}$, respectively, on the unit scale.
+CAD-MOE and the six-expert baseline use the first 19 channels in stored order. They divide by $10^{-3}$ in the original precision, then truncate or zero-pad to 2,000 samples in FP32. The five frozen sources receive the same input. I2MOE9E uses the same five frozen sources and two trainable interaction experts. A dense router takes seven feature vectors, with interaction features detached on the router path during training. At evaluation, a softmax over the two fused logits supplies the positive-class probability.
 
-\paragraph{External execution.}
-Seven GPU workers evaluated independent checkpoint or hospital jobs. For a frozen encoder we computed a single embedding per input and evaluated each seed's fitted head separately. I2MOE9E shared only the verified frozen feature computations across seeds. Separate forward passes on the first batch of each hospital yielded identical final logits. For full REVE fine-tuning we retained the record-level adapter, which requires access to unlabeled samples from the recording. Both exclusion analyses reuse the predictions computed with those statistics. A streaming evaluation would require a different normalization protocol.
+\paragraph{Reconciling the training histories.}
+We verified and reused 193 completed 30-epoch runs, including three fine-tuned REVE runs. For the 15 regional runs we restored model, optimizer and random states after epoch 20 and continued the original constant-rate schedule through epoch 30. We retained the final 32-window batch and checked the downstream batch order. The candidate set includes all 30 epochs. We selected all runs by validation AP, including the six-expert models formerly selected by F1. Five earlier image-backbone trials with batch size 32 are outside the comparison.
 
-\paragraph{Coverage.}
-The 38 configurations with five 30-epoch runs contribute 190 checkpoints. I2MOE9E contributes five and REVE Base fine-tuning contributes three (1, 3 and 42). We evaluated all 198 at each hospital. For the two six-expert configurations, we verified the archived scores, label order and checkpoint identities for all 16 site--seed combinations before rescoring. At seeds 3 and 42 the baseline uses epochs 2 and 5, with threshold 0.80 for both. CAD-MOE uses epochs 5 and 4, with threshold 0.95 for both. The archived 99-point grid used 0.81 and 0.82 for the baseline and the same CAD-MOE cutoffs. Five prior batch-32 image-backbone experiments are excluded from this benchmark.
+\paragraph{Numerical failures.}
+We ran REVE Base again for seeds 0 and 2. Mixed-precision training first produced nonfinite logits in epochs 6 and 12, respectively. We resumed each from the preceding completed epoch. For any nonfinite forward pass we restored the random states and running statistics, then recomputed the same batch in FP32. The retries affected 3,783 and 2,833 of 4,710 training batches, respectively. No batch was removed or replaced. Only REVE fine-tuning used mixed precision in downstream training. The other three REVE runs completed without this intervention. The recording-level normalization for fine-tuned REVE uses unlabeled samples from the recording. The exclusion analyses reuse these predictions. Streaming use would require a different protocol.
 
-\paragraph{Availability.}
-The public release contains the architecture crosswalk, 5,970 aggregate Xiehe epoch records, hospital confusion counts, score-based metrics and a standard-library verification script. It also includes the original six-expert training and ablation code. The verifier selects checkpoints again, computes F1 from counts, checks all source operating points and rebuilds the two main tables. AUROC and average precision require continuous scores. The verifier checks their aggregation from reported run-level values. The EEG arrays, score vectors, original manifests and fitted weights are private. Access to those inputs and the individual model implementations is necessary to repeat inference.
+\paragraph{Execution checks.}
+For a frozen encoder we computed an embedding per input and evaluated each fitted head separately. Expert models shared frozen feature computations across seeds. We compared the shared and direct forward passes on the first batch and replayed the 15 selected regional checkpoints on all 166,079 Xiehe validation windows. F1 matched in every run. Maximum absolute discrepancies for AUROC and AP were below $3\times10^{-7}$ and $2\times10^{-6}$, respectively, on the unit scale. We evaluated each of the 210 selected runs at all four sites. The three exclusion views use the same score vectors and cutoffs.
+
+\subsection{Checking the released results}
+\label{app:release}
+
+We release 6,300 validation summaries and 2,520 site-level aggregate records covering 840 evaluations. The verifier selects checkpoints again, checks thresholds, computes F1 from counts and regenerates both main tables. AUROC and AP aggregation can be checked from the release. Computing these metrics from scores or repeating the recording resampling requires private data. The public repository includes the original six-expert controls. End-to-end retraining also requires the EEG arrays, manifests, model implementations and pretrained weights.
+
+\subsection{Stability of the shortlist}\label{app:shortlist}
+We rank all 42 configurations by mean F1 in each paired resample. Ties receive midranks. For a tie across a boundary, the tied configurations split the available positions evenly. We display the top eight according to Xiehe validation alone. Each row in Figure~\ref{fig:shortlist} therefore represents a candidate that could have been shortlisted before access to external outcomes.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=.93\linewidth]{site_ranks.pdf}
+\caption{\textbf{F1 ranks across hospitals.} Each curve connects one configuration's ranks by five-seed mean F1. The final column ranks the equally weighted four-site means. The bottom row gives Spearman correlations with the Xiehe ordering. Curves only connect columns and imply no intermediate measurements.}
+\label{fig:siteranks}
+\end{figure}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=.96\linewidth]{rank_stability.pdf}
+\caption{\textbf{Which source candidates survive recording resampling?} (a) Share of 10,000 resamples in which each configuration ranks among the top five of 42. The last column uses the four-site mean F1 in each draw. (b) Median and central 95\% of the corresponding ranks on the four-site mean. The dashed line separates ranks five and six.}
+\label{fig:shortlist}
+\end{figure}
+
+DenseNet-121 ranks eighth on Xiehe yet holds a top-five place in 99.26\% of four-site resamples. EfficientNetV2-S ranks fourth on Xiehe and appears in the external top five in 14.65\% of draws. This difference remains visible at Chifeng, where the frequencies are 99.23\% and 3.81\%. The resamples vary the composition of each hospital. They retain the same hospitals, fitted parameters and source thresholds throughout.

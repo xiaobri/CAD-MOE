@@ -1,20 +1,20 @@
 \input{source_rows}
 \begin{table*}[p]
 \centering
-\caption{Xiehe window classification (\%). Each row reports positive-class F1 and AUROC from the same selected epoch per seed. The left pair gives two-seed means. The right pair gives five-seed means and sample standard deviations. Bold marks the largest mean in each column. A dash indicates incomplete coverage of the five-seed protocol.}
+\caption{\textbf{Source validation and four-hospital transfer.} Each entry gives the mean and sample SD in percentage points across seeds 0, 1, 2, 3 and 42. We select each run by Xiehe validation AP over 30 epochs, then freeze its threshold. The external columns average the four hospitals equally within each seed. Bold denotes the highest unrounded mean per column.}
 \label{tab:source}
 \footnotesize
-\setlength{\tabcolsep}{3pt}
-\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}llrrrr@{}}
+\setlength{\tabcolsep}{1.5pt}
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}llrrrrr@{}}
 \toprule
-& & \multicolumn{2}{c}{\textbf{20 epochs, F1 selection}} & \multicolumn{2}{c}{\textbf{30 epochs, AP selection}} \\
-\cmidrule(lr){3-4}\cmidrule(l){5-6}
-\textbf{Configuration} & \textbf{Reference} & \textbf{F1} & \textbf{AUROC} & \textbf{F1} & \textbf{AUROC} \\
+& & \multicolumn{2}{c}{\textbf{Xiehe validation}} & \multicolumn{3}{c}{\textbf{External macro average}} \\
+\cmidrule(lr){3-4}\cmidrule(l){5-7}
+Configuration & Reference & F1 & AUROC & F1 & AUROC & AP \\
 \sourcerows
 \bottomrule
 \end{tabular*}
 \par\smallskip
 \begin{minipage}{\textwidth}\footnotesize
-* Local variants. The citations identify the architectural antecedents. All scores come from the Xiehe runs. The first three configurations have a 20-epoch budget. REVE Base fine-tuning lacks two complete 30-epoch runs. Its frozen readout is a separate experiment.
+* Local implementations. References identify the original architectures. A frozen readout and a fine-tuned encoder count separately. All scores use our runs. The external analysis removes redundant Xi'an copies and one Chifeng recording directory.
 \end{minipage}
 \end{table*}

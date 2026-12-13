@@ -1,142 +1,139 @@
-"""Build the first-page figure from the verified transfer release."""
+"""Plot transfer scores, within-family rank reversals and site-specific rankings."""
 from __future__ import annotations
-
-from statistics import mean
 
 import matplotlib as mpl
 mpl.use("Agg")
 import matplotlib.pyplot as plt
-from matplotlib.patches import Arc, FancyBboxPatch, Polygon, Rectangle
+import numpy as np
+from matplotlib.lines import Line2D
 
-from transfer import PAIR, ROOT, SITES, VIEWS, check, read, verify
+from study import FAMILIES, HOSPITALS, LABELS, MACRO, SOURCE, Study, ranks, spearman
+from transfer import ROOT
 
 PAPER = ROOT / "paper"
-INK, TEXT, RULE = "#122D45", "#38536A", "#B3C5D2"
-JADE, BLUE, RUST = "#008277", "#346DA9", "#BD501E"
-WIDTH, HEIGHT = 486, 156  # PostScript points at ICML text width
-LABELS = {"xian": "Xi’an", "qilu": "Qilu", "tiantan": "Tiantan", "chifeng": "Chifeng"}
-MODEL = "fresh_both"
+INK, MUTED, RULE = "#182B3D", "#435871", "#DBE3EA"
+COLORS = ("#7F3EA2", "#D1531E", "#00796D", "#2469B5", "#9B8D70")
+MARKS = ("P", "o", "^", "D", "s")
+TEAL, RUST, BLUE = COLORS[2], COLORS[1], COLORS[3]
+META = {"CreationDate": None, "ModDate": None}
+mpl.rcParams.update({"pdf.fonttype": 42, "font.family": "DejaVu Sans", "font.size": 8,
+                     "axes.labelcolor": INK, "text.color": INK, "axes.spines.top": False,
+                     "axes.spines.right": False, "axes.edgecolor": "#8599A7", "axes.linewidth": .6,
+                     "axes.axisbelow": True, "xtick.color": MUTED, "ytick.color": MUTED,
+                     "xtick.major.size": 2.5, "ytick.major.size": 2.5,
+                     "xtick.major.width": .6, "ytick.major.width": .6})
 
 
-def label(ax: plt.Axes, x: float, y: float, text: str, size: float = 8.2,
-          color: str = INK, bold: bool = False, align: str = "center") -> None:
-    ax.text(x, y, text, ha=align, va="center", color=color, fontsize=size,
-            fontweight="bold" if bold else "normal")
+def title(fig: plt.Figure, x: float, y: float, heading: str) -> None:
+    fig.text(x, y, heading, fontweight="bold", fontsize=9.2, ha="left", va="top")
 
 
-def rule(ax: plt.Axes, x: float, y: float, xx: float, yy: float,
-         color: str = RULE, lw: float = .6, dashed: bool = False) -> None:
-    ax.plot((x, xx), (y, yy), lw=lw, color=color, solid_capstyle="butt", zorder=.8,
-            linestyle=(0, (3, 2.5)) if dashed else "-")
+def legend(fig: plt.Figure, bench: Study, y: float) -> None:
+    handles = []
+    for family, color, symbol in zip(FAMILIES, COLORS, MARKS):
+        count = list(bench.family.values()).count(family)
+        if count:
+            handles.append(Line2D([], [], color=color, marker=symbol, ms=4.1, lw=1.35,
+                                  label=f"{family} ({count})"))
+    fig.legend(handles=handles, ncol=len(handles), frameon=False, loc="center",
+               bbox_to_anchor=(.5, y), handlelength=1.2, handletextpad=.39, columnspacing=1.1,
+               fontsize=7.45, borderpad=0)
 
 
-def block(ax: plt.Axes, x: float, y: float, width: float, height: float, color: str) -> None:
-    ax.add_patch(Rectangle((x, y), width, height, fc=color, ec="none"))
+def site_ranks(bench: Study) -> None:
+    fig = plt.figure(figsize=(6.75, 3.08))
+    legend(fig, bench, .949)
+    left = fig.add_axes([.075, .156, .89, .725])
+    steps = np.arange(len(HOSPITALS))
+    ranking = [ranks(bench.column(h)) for h in HOSPITALS]
+    n = len(bench.models)
+    left.set_xlim(-.15, 5.15)
+    left.set_ylim(n + 1, 0)
+    left.spines[:].set_visible(False)
+    left.set_yticks([1, 10, 20, 30, n])
+    left.tick_params(axis="both", length=0, pad=3)
+    left.set_ylabel("F1 rank", labelpad=2)
+    left.set_xticks(steps, [LABELS[h] for h in HOSPITALS])
+    for step in steps:
+        left.axvline(step, lw=.65, color=RULE)
+    ts = np.linspace(0., 1., 40)
+    # Each cubic has its endpoints at the two observed ranks and a flat tangent
+    # at both ends. Between-site segments serve solely as visual guides.
+    x = np.concatenate([i + ts for i in steps[:-1]])
+    t = ts**2 * (3 - 2 * ts)
+    for family, color, mark in list(zip(FAMILIES, COLORS, MARKS))[::-1]:
+        for m in bench.models:
+            if bench.family[m] != family:
+                continue
+            raw = np.array([r[m] for r in ranking])
+            smooth = np.concatenate([a + (b - a) * t for a, b in zip(raw, raw[1:])])
+            left.plot(x, smooth, lw=.88, color=color, alpha=.68)
+            left.plot(steps, raw, ls="", marker=mark, ms=2.7, mec="white", mew=.28, color=color, zorder=3)
+    for j, h in enumerate(HOSPITALS):
+        rho = spearman(bench.column(SOURCE), bench.column(h))
+        left.text(j, -.145, f"{rho:.2f}" if j else "ρ", transform=left.get_xaxis_transform(),
+                  ha="center", va="center", fontsize=8, fontweight="bold",
+                  color=RUST if rho < .75 else MUTED)
+    fig.savefig(PAPER / "site_ranks.pdf", metadata=META)
+    plt.close(fig)
 
 
-def hospital(ax: plt.Axes, x: float, y: float, source: bool) -> None:
-    """Draw the same hospital symbol beside each site, highlighting the source."""
-    edge = BLUE if source else TEXT
-    face = "#DDEDFC" if source else "#E4F5F2"
-    for dx, dy, w, h in [(-6, -2, 12, 7), (-3.2, -6, 6.4, 11)]:
-        ax.add_patch(Rectangle((x + dx, y + dy), w, h, fc=face, ec=edge, lw=.65))
-    for dx in (-4.65, 4.65):
-        for dy in (-.7, 1.4):
-            block(ax, x + dx - .45, y + dy, .9, 1.15, edge)
-    block(ax, x - 1.4, y + 1, 2.8, 4, edge)
-    for dx, dy in ((1.9, .62), (.62, 1.9)):
-        block(ax, x - dx, y - 2.7 - dy, dx * 2, dy * 2, BLUE if source else JADE)
-
-
-def selection(ax: plt.Axes) -> None:
-    label(ax, 1, 7, "(a)  Selection on Xiehe", 9.4, INK, True, "left")
-    # The artwork only illustrates acquisition. No participant signals enter this figure.
-    ax.imshow(plt.imread(PAPER / "eeg_cap.png"), extent=(2, 116, 75, 18),
-              interpolation="antialiased", aspect="auto")
-    label(ax, 59, 83, "19 channels × 4 s", 8.4, TEXT)
-    rule(ax, 59, 90, 59, 98, TEXT, .85)
-    ax.add_patch(Polygon([(56.5, 96), (61.5, 96), (59, 100)], fc=TEXT))
-    label(ax, 59, 108, f"{len(read('models'))} configurations", 9.2, INK, True)
-    ax.add_patch(FancyBboxPatch((1, 119), 115, 34, boxstyle="round,pad=0,rounding_size=4",
-                                fc="#EDF4FC", ec="#94B5D6", lw=.65))
-    ax.add_patch(Arc((15, 134), 8, 12, theta1=180, theta2=360, lw=1.6, ec=BLUE))
-    ax.add_patch(FancyBboxPatch((8.5, 133), 13, 10, boxstyle="round,pad=0,rounding_size=1.5",
-                                fc=BLUE, ec="none"))
-    block(ax, 14.35, 136, 1.3, 4, "white")
-    label(ax, 68.5, 130.5, "Fix checkpoint", 8.4, BLUE, True)
-    label(ax, 68.5, 141, "and threshold", 8.4, BLUE, True)
-    # Only the four external rows are destinations.
-    ax.plot([116, 126, 126], [136, 136, 61], c=TEXT, lw=.85)
-    for i in range(len(SITES)):
-        y = 61 + 20 * i
-        rule(ax, 126, y, 135, y, TEXT, .85)
-        ax.add_patch(Polygon([(133, y - 2.3), (137, y), (133, y + 2.3)], fc=TEXT))
-
-
-def transfer(ax: plt.Axes, paired: dict) -> None:
-    label(ax, 140, 7, "(b)  CAD-MOE across hospitals", 9.4, INK, True, "left")
-    label(ax, 140, 25, "Hospital", 8.1, TEXT, True, "left")
-    label(ax, 237, 25, "F1 (%)", 8.2, JADE, True)
-    label(ax, 314, 25, "AUROC (%)", 8.2, BLUE, True)
-    block(ax, 138, 133, 215, 20, "#E1F4F0")
-    rule(ax, 139, 51, 352, 51, RULE, .65, True)
-    rows = [r for r in read("external") if r["view"] == "record" and r["model"] == MODEL
-            and int(r["seed"]) in PAIR and r["site"] == SITES[0]]
-    check(len(rows) == len(PAIR), "source scores for Figure 1")
-    for site, y in zip(("xiehe", *SITES, "macro4"), (40, 61, 81, 101, 121, 143)):
-        source, macro = site == "xiehe", site == "macro4"
-        if macro:
-            label(ax, 141, y, "4-site mean", 8.2, INK, True, "left")
-        else:
-            hospital(ax, 146, y, source)
-            label(ax, 156, y, "Xiehe" if source else LABELS[site], 8.4,
-                  BLUE if source else INK, source, "left")
-        for x, metric, color in [(201, "f1", JADE), (278, "auroc", BLUE)]:
-            value = (mean(float(r["source_" + metric]) for r in rows) if source
-                     else float(paired["record", site][metric]))
-            block(ax, x, y - 2.65, 42, 5.3, "#DBE6EA" if macro else "#EAF0F4")
-            block(ax, x, y - 2.65, 42 * value, 5.3, color)
-            label(ax, x + 71, y, f"{100 * value:.2f}", 8.3, color if macro else INK, macro, "right")
-
-
-def audit(ax: plt.Axes, paired: dict) -> None:
-    rule(ax, 359, 1, 359, 154, RULE, .8, True)
-    label(ax, 367, 7, "(c)  Chifeng overlap", 9.4, INK, True, "left")
-    label(ax, 367, 25, "F1 (%)", 8.2, JADE, True, "left")
-    counts = {r["view"]: int(r["windows"]) for r in read("external")
-              if r["site"] == "chifeng" and r["model"] == MODEL}
-    values = [100 * float(paired[v, "chifeng"]["f1"]) for v in VIEWS]
-    bottom, scale = 104, 1.31
-    for tick in (0, 20, 40):
-        y = bottom - tick * scale
-        label(ax, 378, y, str(tick), 7.5, TEXT, align="right")
-        rule(ax, 381, y, 485, y, RULE if tick == 0 else "#DCE5EC")
-    for i, (view, score, color) in enumerate(zip(VIEWS, values, [RUST, "#7793AD", JADE])):
-        cx = 398 + 35 * i
-        top = bottom - scale * score
-        block(ax, cx - 10, top, 20, bottom - top, color)
-        label(ax, cx, top - 6.6, f"{score:.2f}", 8.1, INK, True)
-        removed = counts["full"] - counts[view]
-        label(ax, cx, bottom + 8, ("Original", "Exact", "Folder")[i], 8.0, TEXT)
-        label(ax, cx, bottom + 18, f"(−{removed})" if removed else "(all)", 7.6, TEXT)
-    block(ax, 366, 133, 120, 20, "#FCEDE4")
-    label(ax, 426, 143, f"−{values[0] - values[-1]:.2f} F1 points", 8.7, RUST, True)
-
-
-def main() -> None:
-    verify()
-    paired = {(r["view"], r["site"]): r for r in read("paired") if r["model"] == MODEL}
-    mpl.rcParams.update({"font.family": "DejaVu Sans", "pdf.fonttype": 42})
-    fig = plt.figure(figsize=(WIDTH / 72, HEIGHT / 72))
-    ax = fig.add_axes([0, 0, 1, 1], xlim=(0, WIDTH), ylim=(HEIGHT, 0))
-    ax.set_axis_off()
-    selection(ax)
-    transfer(ax, paired)
-    audit(ax, paired)
-    fig.savefig(PAPER / "overview.pdf", dpi=500, metadata={"CreationDate": None, "ModDate": None})
-    fig.savefig(PAPER / "overview.png", dpi=288)
+def overview(bench: Study) -> None:
+    fig = plt.figure(figsize=(6.75, 2.50))
+    title(fig, .003, .991, "(a)  From Xiehe to four hospitals")
+    title(fig, .476, .991, "(b)  Which image backbone ranks first?")
+    ax = fig.add_axes([.076, .186, .337, .683])
+    ax.set(xlim=(0, 76), ylim=(0, 48), xticks=[0, 20, 40, 60], yticks=range(0, 50, 10))
+    ax.grid(lw=.5, color=RULE)
+    ax.set_xlabel("Xiehe validation F1 (%)", labelpad=2)
+    ax.set_ylabel("Four-site F1 (%)", labelpad=2)
+    x, y = bench.column(SOURCE), bench.column(MACRO)
+    ax.plot([0, 76], [0, 38], lw=.8, color=MUTED, ls=(0, (3, 2)))
+    ax.text(.963, .18, "½ Xiehe F1", transform=ax.transAxes, ha="right", color=MUTED, fontsize=7.4)
+    ax.plot([.545, .625], [.205, .205], lw=.85, color=MUTED, ls=(0, (3, 2)), transform=ax.transAxes)
+    ax.text(.96, .05, f"ρ = {spearman(x, y):.2f}", transform=ax.transAxes, ha="right", fontsize=8.5)
+    for j, (family, color, mark) in enumerate(zip(FAMILIES, COLORS, MARKS)):
+        members = [m for m in x if bench.family[m] == family]
+        ax.plot([x[m] * 100 for m in members], [y[m] * 100 for m in members],
+                marker=mark, ms=5.6, ls="", mfc=color, mec="white", mew=.52, zorder=4)
+        ax.plot(.043, .927 - .089*j, marker=mark, ms=4.5, mfc=color, mec="white",
+                mew=.3, transform=ax.transAxes, clip_on=False)
+        ax.text(.092, .927 - .089*j, f"{family} ({len(members)})", va="center",
+                transform=ax.transAxes, fontsize=7.45, bbox=dict(fc="white", ec="none", pad=.2))
+    track = fig.add_axes([.47, .055, .53, .767])
+    track.set(xlim=(0, 1), ylim=(11.7, .3))
+    track.axis("off")
+    pool = bench.column(SOURCE, family="Image backbones")
+    models = sorted(pool, key=pool.get, reverse=True)
+    dest = ranks({m: y[m] for m in models})
+    colors = {models[0]: "#AC420E", max(models, key=y.get): "#056A69"}
+    for p, label, align in [(.018, "Backbone", "left"), (.454, "Xiehe", "right"),
+                            (.628, "Rank", "center"), (.989, "Four sites", "right")]:
+        track.text(p, 1.025, label, ha=align, transform=track.transAxes,
+                   fontsize=8, fontweight="bold", va="bottom")
+    track.axhline(.37, color=MUTED, lw=.68)
+    track.axhline(11.62, color=MUTED, lw=.68)
+    for i, m in enumerate(models, 1):
+        track.axhline(i+.5, xmax=.46, color=RULE, lw=.35, zorder=0)
+        j = dest[m]
+        color = colors.get(m, MUTED)
+        weight = "bold" if m in colors else "normal"
+        track.text(.018, i, bench.meta[m]["label"], va="center", color=color,
+                   fontsize=7.7, fontweight=weight)
+        for px, py, score in [(.454, i, x[m]), (.978, j, y[m])]:
+            track.text(px, py, f"{score*100:.2f}", ha="right", va="center",
+                       color=color, fontweight=weight, fontsize=7.7)
+        t = np.linspace(0, 1, 100)
+        z = 4 if m in colors else 2
+        line = colors.get(m, "#9EB0BF")
+        track.plot(.495+.326*t, i+(j-i)*t**2*(3-2*t), lw=1.65 if m in colors else .83,
+                   zorder=z, color=line)
+        track.plot([.495, .821], [i, j], ls="", marker="s" if m == models[0] else "o",
+                   ms=4.5 if m in colors else 3.6, mfc=line, mec="white", mew=.45, zorder=z+1)
+    fig.savefig(PAPER / "overview.pdf", metadata=META)
+    fig.savefig(PAPER / "overview.png", dpi=320)
     plt.close(fig)
 
 
 if __name__ == "__main__":
-    main()
+    overview(Study())

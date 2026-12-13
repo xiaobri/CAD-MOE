@@ -13,9 +13,9 @@ ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "results" / "transfer"
 SITES = ("xian", "qilu", "tiantan", "chifeng")
 VIEWS = ("full", "unique", "record")
-PAIR = (3, 42)
 FIVE = (0, 1, 2, 3, 42)
-F1_MODELS = ("baseline", "fresh_both")
+SITENAMES = ("Xi’an", "Qilu", "Tiantan", "Chifeng")
+N_MODELS = 42
 COHORTS = {"xian": (219711, 504), "qilu": (106983, 4946),
            "tiantan": (325755, 4283), "chifeng": (46053, 440)}
 
@@ -34,16 +34,6 @@ def same(x: object, y: object) -> bool:
     return isclose(float(x), float(y), rel_tol=1e-12, abs_tol=1e-12)
 
 
-def seeds(model: str) -> tuple:
-    if model in F1_MODELS:
-        return PAIR
-    return (1, 3, 42) if model == "reve_base" else FIVE
-
-
-def budget(model: str) -> int:
-    return 20 if model in (*F1_MODELS, "i2moe9e") else 30
-
-
 def cohort(view: str, site: str) -> tuple:
     if view != "full":
         if site == "xian":
@@ -53,7 +43,25 @@ def cohort(view: str, site: str) -> tuple:
     return COHORTS[site]
 
 
-def select(models: dict) -> tuple[dict, dict]:
+def verify_schedule(keys: set) -> None:
+    runs = read("training_protocol")
+    check(len(runs) == len(keys) and {(r["model"], int(r["seed"])) for r in runs} == keys,
+          "training coverage")
+    for r in runs:
+        key = r["model"], int(r["seed"])
+        check(tuple(int(r[k]) for k in ("epochs", "draws", "negatives", "positives",
+                                        "batch_size", "last_batch")) == (30, 20000, 19355, 645, 128, 32), key)
+        check(tuple(float(r[k]) for k in ("lr", "weight_decay", "focal_alpha", "focal_gamma"))
+              == (.0005, .01, .85, 2.), key)
+        extended = key[0] in {"fresh_both", "baseline", "i2moe9e"}
+        rerun = key[0] == "reve_base" and key[1] in (0, 2)
+        check(r["history"] == ("resumed_20" if extended else "rerun" if rerun else "existing"), key)
+        check(int(r["amp"]) == (key[0] == "reve_base"), key)
+        n = int(r["fp32_retries"])
+        check(0 <= n <= 4710 and (n > 0) == rerun, key)
+
+
+def select(models: dict) -> dict:
     runs = defaultdict(list)
     for r in read("xiehe_epochs"):
         key = (r["model"], int(r["seed"]))
@@ -63,16 +71,14 @@ def select(models: dict) -> tuple[dict, dict]:
         check(any(same(r["threshold"], i / 20) for i in range(1, 20)), key)
         check(all(0 <= float(r[k]) <= 1 for k in ("auroc", "ap")), key)
         runs[key].append(r)
-    check(set(runs) == {(m, s) for m in models for s in seeds(m)}, "seed roster")
-    common, transfer = {}, {}
+    check(set(runs) == {(m, s) for m in models for s in FIVE}, "seed roster")
+    verify_schedule(set(runs))
+    transfer = {}
     for (m, s), rows in runs.items():
-        check([int(r["epoch"]) for r in rows] == list(range(1, budget(m) + 1)), (m, s))
-        if s in PAIR:
-            common[m, s] = max(rows[:20], key=lambda r: float(r["f1"]))
-        transfer[m, s] = (common[m, s] if m in F1_MODELS else
-                          max(rows, key=lambda r: (float(r["ap"]), int(r["epoch"]))))
-    check(len(common) == 84 and len(transfer) == 202, "checkpoint roster")
-    return common, transfer
+        check([int(r["epoch"]) for r in rows] == list(range(1, 31)), (m, s))
+        transfer[m, s] = max(rows, key=lambda r: (float(r["ap"]), int(r["epoch"])))
+    check(len(transfer) == N_MODELS * len(FIVE), "checkpoint roster")
+    return transfer
 
 
 def external(selected: dict) -> dict:
@@ -82,8 +88,7 @@ def external(selected: dict) -> dict:
         key = m, s, v, h
         check(key not in data and h in SITES and v in VIEWS, key)
         source = selected[m, s]
-        metric = "f1" if m in F1_MODELS else "auprc"
-        check(r["selection"] == f"best_xiehe_{metric}_grid19" and int(r["epochs"]) == budget(m), key)
+        check(r["selection"] == "best_xiehe_auprc_grid19" and int(r["epochs"]) == 30, key)
         for k, field in [("epoch", "epoch"), ("threshold", "threshold"), ("source_f1", "f1"),
                          ("source_auroc", "auroc"), ("xiehe_ap", "ap")]:
             check(same(r[k], source[field]), (key, k))
@@ -96,7 +101,7 @@ def external(selected: dict) -> dict:
         check(all(same(value, r[k]) for k, value in counts.items()), key)
         check(all(0 <= float(r[k]) <= 1 for k in ("auroc", "auprc")), key)
         data[key] = r
-    check(len(data) == 3 * 808, "external coverage")
+    check(len(data) == len(VIEWS) * len(selected) * len(SITES), "external coverage")
     for (m, s), h in product(selected, SITES):
         a, b, c = [data[m, s, v, h] for v in VIEWS]
         for x, y in ((a, b), (b, c)):
@@ -109,6 +114,7 @@ def external(selected: dict) -> dict:
     for r in overlap:
         key = r["model"], int(r["seed"])
         check(r["epoch"] == selected[key]["epoch"], key)
+        check(r["provenance"] in ("hash_verified", "reconstructed"), key)
         n, p = int(r["sampled_matches"]), int(r["sampled_external_positives"])
         check(0 <= p <= 89 and 0 <= n - p <= 137, key)
     return data
@@ -120,133 +126,138 @@ def summary(name: str, models: dict, data: dict) -> dict:
         m, v, h = r["model"], r["view"], r["site"]
         key = m, v, h
         check(m in models and h in (*SITES, "macro4") and v in VIEWS and key not in out, key)
-        group = PAIR if name == "paired" else seeds(m)
+        group = FIVE
         sites = SITES if h == "macro4" else (h,)
         check(tuple(map(int, r["seeds"].split())) == group and int(r["n_seeds"]) == len(group), key)
-        check(r["selection"] == data[m, group[0], v, sites[0]]["selection"] and int(r["epochs"]) == budget(m), key)
+        check(r["selection"] == data[m, group[0], v, sites[0]]["selection"] and int(r["epochs"]) == 30, key)
         for metric in ("f1", "auroc", "auprc"):
             values = [mean(float(data[m, s, v, site][metric]) for site in sites) for s in group]
             check(same(mean(values), r[metric]) and same(stdev(values), r[metric + "_sd"]), (name, key, metric))
         out[key] = r
-    check(len(out) == 42 * 3 * 5, name)
+    check(len(out) == N_MODELS * 3 * 5, name)
     return out
 
 
-def typeset(models: dict, common: dict, transfer: dict, paired: dict) -> dict:
-    source, target = {}, {}
+def verify_recordings(models: dict, paired: dict) -> None:
+    directories = {row["site"]: row for row in read("directories")}
+    check(set(directories) == set(SITES), "directories")
+    for h, row in directories.items():
+        check(int(row["positives"]) == cohort("record", h)[1], h)
+        check(1 < int(row["with_positives"]) <= int(row["directories"]), h)
+        check(0 < int(row["largest_positive_count"]) < int(row["positives"]), h)
+    coverage = set()
+    for r in read("recording_sensitivity"):
+        a, b, h = r["model"], r["minus"], r["site"]
+        check((a, b, h) not in coverage, (a, b, h))
+        coverage.add((a, b, h))
+        observed = float(paired[a, "record", h]["f1"])
+        if b:
+            observed -= float(paired[b, "record", h]["f1"])
+        check(same(observed, r["f1"]), (a, b, h))
+        for lo, hi in (("p025", "p975"), ("delete_min", "delete_max")):
+            check((-1 if b else 0) <= float(r[lo]) <= float(r[hi]) <= 1, (lo, hi))
+    ranks = read("recording_ranks")
+    check(len(ranks) == len(models) * (len(SITES) + 1), "rank coverage")
+    for h in (*SITES, "macro4"):
+        group = [r for r in ranks if r["site"] == h]
+        check({r["model"] for r in group} == set(models), h)
+        for r in group:
+            check(1 <= float(r["p025"]) <= float(r["median"]) <= float(r["p975"]) <= len(models), h)
+            check(0 <= float(r["top1"]) <= float(r["top5"]) <= 1, h)
+        for k in (1, 5):
+            check(same(sum(float(r["top" + str(k)]) for r in group), k), (h, k))
+    pairs = {(m, "") for m in models}
+    pairs.add(("densenet121", "efficientnet_v2_s"))
+    pairs.add(("fresh_both", "baseline"))
+    check(coverage == {(a, b, h) for a, b in pairs for h in (*SITES, "macro4")}, "intervals")
+
+
+def load() -> tuple:
+    models = {r["model"]: r for r in read("models")}
+    check(len(models) == N_MODELS, "model roster")
+    selected = select(models)
+    data = external(selected)
+    summary_rows = summary("all_seeds", models, data)
+    verify_recordings(models, summary_rows)
+    return models, selected, data, summary_rows
+
+
+def estimates(models: dict, selected: dict, means: dict) -> tuple:
+    first, second = {}, {}
     for m in models:
-        source[m], target[m] = [], []
+        first[m], second[m] = [], []
         for k in ("f1", "auroc"):
-            source[m].append(mean(float(common[m, s][k]) for s in PAIR))
-            target[m].append(mean(float(transfer[m, s][k]) for s in PAIR))
-        for k in ("f1", "auroc"):
-            vals = [float(transfer[m, s][k]) for s in FIVE] if budget(m) == 30 and seeds(m) == FIVE else []
-            source[m].append((mean(vals), stdev(vals)) if vals else None)
-        for h in (*SITES, "macro4"):
-            target[m].extend(float(paired[m, "record", h][k]) for k in ("f1", "auroc"))
+            values = [float(selected[m, seed][k]) for seed in FIVE]
+            first[m].append((mean(values), stdev(values)))
+        for h in ("macro4", *SITES):
+            row = means[m, "record", h]
+            if h == "macro4":
+                first[m].extend((float(row[k]), float(row[k + "_sd"])) for k in ("f1", "auroc", "auprc"))
+            else:
+                second[m].extend((float(row[k]), float(row[k + "_sd"])) for k in ("f1", "auroc"))
+    return first, second
 
-    def number(x: object) -> float:
-        return x[0] if isinstance(x, tuple) else x
 
-    def fields(mapping: dict, model: str, tex: bool) -> list:
-        result = []
-        for i, x in enumerate(mapping[model]):
-            if x is None:
-                result.append("---" if tex else "—")
-                continue
-            value = f"{100 * number(x):.2f}"
-            if isinstance(x, tuple):
-                value += (r" \(\pm\) " if tex else " ± ") + f"{100 * x[1]:.2f}"
-            if number(x) == max(number(row[i]) for row in mapping.values() if row[i] is not None):
-                value = r"\textbf{" + value + "}" if tex else "**" + value + "**"
-            result.append(value)
-        return result
-
-    output = {}
-    for name, mapping, width in [("source", source, 6), ("transfer", target, 13)]:
-        lines, family = ["\\newcommand{\\" + name + "rows}{%"], None
+def typeset(models: dict, selected: dict, means: dict) -> dict:
+    first, second = estimates(models, selected, means)
+    files = {}
+    doc = ["# EEG transfer across five hospitals", "",
+           "Each entry is a percentage, reported as the mean ± sample SD over seeds 0, 1, 2, 3 and 42. "
+           "The source checkpoint maximizes Xiehe validation AP over 30 epochs for each run. "
+           "Its F1 threshold stays fixed at all four sites. The primary analysis excludes the affected "
+           "Chifeng directory and redundant Xi’an windows. Each hospital receives equal weight.", "",
+           "See the [protocol](README.md) for details and [all three scoring views](all_seeds.csv).", ""]
+    headers = ["Xiehe F1", "Xiehe AUROC", "Mean F1", "Mean AUROC", "Mean AP"]
+    sites = [f"{h} {k}" for h in SITENAMES for k in ("F1", "AUROC")]
+    for key, matrix, title, columns in [
+        ("source", first, "Source validation and four-site means", headers),
+        ("transfer", second, "External hospitals", sites),
+    ]:
+        width = len(columns) + (2 if key == "source" else 1)
+        maxima = [max(r[j][0] for r in matrix.values()) for j in range(len(columns))]
+        doc += ["## " + title, "", "| Configuration | " + " | ".join(columns) + " |",
+                "|:--|" + "--:|" * len(columns)]
+        lines = ["\\newcommand{\\" + key + "rows}{%"]
+        family = None
         for m, meta in models.items():
             if family != meta["family"]:
                 family = meta["family"]
                 lines += [r"\midrule", rf"\multicolumn{{{width}}}{{@{{}}l}}{{\textit{{{family}}}}}\\"]
-            row = [meta["label"]]
-            if name == "source":
-                row.append(r"\citep{" + meta["citation"] + "}")
-            lines.append(" & ".join(row + fields(mapping, m, True)) + r" \\")
-        lines.append("}")
-        output[ROOT / "paper" / (name + "_rows.tex")] = "\n".join(lines) + "\n"
-
-    md = ["# Five-hospital EEG benchmark", "",
-          "[Paper](../../paper/main.pdf) · [Protocol and files](README.md) · [Xiehe validation](#xiehe-validation)", "",
-          "## Transfer at fixed Xiehe operating points", "",
-          "Each cell gives **F1 / AUROC** in percent, averaged over seeds 3 and 42. "
-          "The source column uses the actual checkpoint transferred to all four sites. "
-          "The two six-expert models select on Xiehe F1. Other configurations select on Xiehe average precision (AP). "
-          "Xi’an is deduplicated and the overlapping Chifeng recording directory is excluded. "
-          "The final column weights hospitals equally. Bold indicates the highest unrounded mean for each metric.", "",
-          "| Configuration | Selection | Xiehe | Xi’an | Qilu | Tiantan | Chifeng | Four-site mean |",
-          "|:--|:--|--:|--:|--:|--:|--:|--:|"]
-
-    def label(m: str) -> str:
-        return models[m]["label"].replace("*", r"\*") + (" (probe)" if m.startswith("probe_") else "")
-
-    for m in sorted(models, key=lambda x: -target[x][-2]):
-        vals = fields(target, m, False)
-        cols = [label(m), f"{budget(m)} ep. " + ("F1" if m in F1_MODELS else "AP")]
-        cols.extend(" / ".join(vals[i:i+2]) for i in range(0, len(vals), 2))
-        md.append("| " + " | ".join(cols) + " |")
-    md += ["", "## Xiehe validation", "",
-           "Each column pair shares a checkpoint within a seed. The first uses seeds 3 and 42 and maximum F1 "
-           "in the first 20 epochs. The second uses five complete 30-epoch runs selected by AP "
-           "(mean ± sample SD). Asterisks indicate local variants. Dashes indicate incomplete coverage.", "",
-           "| Configuration | F1 · 20 | AUROC · 20 | F1 · 30 | AUROC · 30 |",
-           "|:--|--:|--:|--:|--:|"]
-    for m in models:
-        md.append("| " + " | ".join([label(m), *fields(source, m, False)]) + " |")
-    output[DATA / "tables.md"] = "\n".join(md) + "\n"
-    return output
-
-
-def weighting(data: dict, models: dict) -> str:
-    """Omit one hospital after fitting or pool counts within each seed."""
-    def score(model: str, seed: int, skip: str) -> float:
-        rows = [data[model, seed, "record", h] for h in SITES if h != skip]
-        if skip != "pool":
-            return mean(float(row["f1"]) for row in rows)
-        tp, fp, fn = [sum(int(row[k]) for row in rows) for k in ("tp", "fp", "fn")]
-        return 2 * tp / (2 * tp + fp + fn)
-
-    lines = []
-    for skip, label in zip(("", *SITES, "pool"), ("All four", "Omit Xi'an", "Omit Qilu",
-                                                  "Omit Tiantan", "Omit Chifeng", "Pool counts")):
-        values = {m: mean(score(m, s, skip) for s in PAIR) for m in models}
-        check(max(values, key=values.get) == "fresh_both", skip)
-        if skip in SITES:
-            for s in PAIR:
-                check(max(models, key=lambda m: score(m, s, skip)) == "fresh_both", (s, skip))
-        metrics = [values[m] for m in ("fresh_both", "baseline", "i2moe9e", "densenet121")]
-        lines.append(label + " & " + " & ".join(f"{100*x:.2f}" for x in metrics) + r" \\")
-    return "\n".join([r"\newcommand{\WeightingRows}{%", *lines, "}", ""])
+                doc.append("| **" + family + "** |" + " |" * len(columns))
+            name = meta["label"]
+            cells = [name]
+            if key == "source":
+                cells.append(r"\citep{" + meta["citation"] + "}")
+            markdown = [name.replace("*", r"\*")]
+            for j, (mu, sd) in enumerate(matrix[m]):
+                best = mu == maxima[j]
+                value, spread = f"{mu * 100:.2f}", f"{sd * 100:.2f}"
+                bold = r"\textbf{" + value + "}" if best else value
+                cells.append(bold + r"\,\(\pm\)\," + spread)
+                text = value + " ± " + spread
+                markdown.append("**" + text + "**" if best else text)
+            lines.append(" & ".join(cells) + r" \\")
+            doc.append("| " + " | ".join(markdown) + " |")
+        files[ROOT / "paper" / (key + "_rows.tex")] = "\n".join([*lines, "}", ""])
+        doc.append("")
+    doc.append("\\* Local implementation. Frozen and fine-tuned encoders are distinct configurations.")
+    files[DATA / "tables.md"] = "\n".join(doc) + "\n"
+    return files
 
 
 def verify(write: bool = False) -> None:
-    models = {r["model"]: r for r in read("models")}
-    check(len(models) == 42, "model roster")
-    common, selected = select(models)
-    data = external(selected)
-    paired = summary("paired", models, data)
-    summary("all_seeds", models, data)
-    outputs = typeset(models, common, selected, paired)
-    outputs[ROOT / "paper" / "weighting_rows.tex"] = weighting(data, models)
+    models, selected, data, means = load()
+    outputs = typeset(models, selected, means)
     for path, content in outputs.items():
         if write:
             path.write_text(content, encoding="utf-8")
         else:
             check(path.read_text(encoding="utf-8") == content, path.name)
-    print("Verified 42 configurations, 202 transfer checkpoints, 808 evaluations and three scoring views.")
+    print(f"Verified {len(models)} configurations, {len(selected)} checkpoints, "
+          f"{len(data) // len(VIEWS)} hospital evaluations and three scoring views.")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--write", action="store_true", help="Update both LaTeX tables and the Markdown tables")
+    parser.add_argument("--write", action="store_true", help="Regenerate both tables and Markdown")
     verify(parser.parse_args().write)

@@ -7,16 +7,23 @@ Run from the repository root with Python 3.10 or later.
 ```bash
 python3 tools/verify_results.py
 python3 tools/transfer.py --write
-git diff --exit-code -- paper/source_rows.tex paper/transfer_rows.tex paper/weighting_rows.tex results/transfer/tables.md
+python3 tools/analyze.py --write
+git diff --exit-code -- paper/source_rows.tex paper/transfer_rows.tex paper/choice_rows.tex results/transfer
 ```
 
-The first command checks the 42-configuration study and the original six-expert controls. The second regenerates the LaTeX rows of Tables 1, 2 and 6 plus the [browsable comparisons](results/transfer/tables.md). Omit `--write` to check the current tables in place. The standard-library verifier selects the source checkpoints from 5,970 epoch summaries, checks the external operating points and confusion counts, then recomputes the seed means and sample standard deviations. The [data dictionary](results/transfer/README.md) defines all three evaluation views. Source AUROC and AP and site-level AUROC and AP enter these checks as aggregate observations. Recomputing them from first principles requires private scores.
+The verifier checks the five-seed benchmark and the earlier six-expert controls separately. It reselects all 210 checkpoints from 6,300 validation summaries, checks the training budget, thresholds and confusion counts, and recomputes the means and sample SDs. It compares the published analyses and numerical table rows with the calculated values. Omit `--write` to check these files in place.
 
-The release contains aggregate results for the full benchmark and the original six-expert research implementation. The training, replay and ablation instructions below cover those six-expert models. Repeating the other configurations also requires their respective implementations, pretrained weights where applicable and authorized access to the source and hospital data. The [input adapter descriptions](paper/adapters.tex) and [model references](results/transfer/models.csv) document the comparison.
+[Table 1](results/transfer/tables.md#source-validation-and-four-site-means) reports source validation and four-site means. [Table 2](results/transfer/tables.md#external-hospitals) reports the four sites separately. Table 4 evaluates the choice of configuration with a held-out seed. See the [data dictionary](results/transfer/README.md) for estimands and exclusions.
+
+## Five-seed study
+
+Use seeds 0, 1, 2, 3 and 42 independently for every configuration. Match the downstream draw counts and objective documented in [training_protocol.csv](results/transfer/training_protocol.csv). At each epoch compute validation AP, AUROC and the F1-maximizing cutoff on the 19-point grid. After 30 epochs select maximum AP, breaking ties toward later epochs. Freeze this checkpoint and its cutoff across all external evaluations. Compute per-site metrics after applying the view masks to the same predictions. Aggregate across hospitals within seed before calculating seed SD.
+
+The [input adapters](paper/adapters.tex) describe the normalization, recovery of two fine-tuned REVE runs and replay of the regional models. All 15 regional checkpoints reproduced the original validation F1 for their selected epochs. The executable training and ablation code in this repository covers the earlier six-expert research study. End-to-end reproduction of the five-seed results also requires the private EEG, manifests, original model implementations and weights. The public files allow independent calculation of count-based metrics, selection, aggregation and descriptive comparisons. Score-based metrics and directory resampling require additional private inputs.
 
 ## Historical controls
 
-`python3 tools/benchmark_table.py` checks the archived 16-model comparison. The source records in [benchmark_validation.csv](results/benchmark_validation.csv) use the 19-point grid. The five [historical backbone tests](results/benchmark_external.csv) used batch 32. The [six-expert tests](results/external_sites.csv) used a 99-point grid and all external windows. For the current transfer study we used the batch-128 backbones and replayed the verified six-expert scores at their Xiehe 19-grid operating points. The older files remain available to reproduce the original controls. The paired bootstrap intervals in those records condition on the selected epochs and thresholds.
+`python3 tools/benchmark_table.py` checks the archived 16-model comparison. The source records in [benchmark_validation.csv](results/benchmark_validation.csv) use the 19-point grid. The five [historical backbone tests](results/benchmark_external.csv) used batch 32. The [six-expert tests](results/external_sites.csv) used a 99-point grid and all external windows. The five-seed benchmark uses batch 128 and selects every regional checkpoint again by validation AP. The older files remain available to reproduce the original controls. The paired bootstrap intervals in those records condition on the selected epochs and thresholds.
 
 ## Run the code tests
 
@@ -29,7 +36,7 @@ python -m pip install -r requirements.txt
 PYTHON_BIN=python ./tools/test.sh
 ```
 
-## Refit with the study inputs
+## Refit the earlier two-seed controls
 
 Training requires access to the original manifest, EEG arrays and five distilled regional source checkpoints. The manifest provides `file_path`, binary `target`, and `mode` (`Train` or `Val`). Place the waveform tree and its original CSV under `$CZB_STORAGE/finetune-xiehe-dataset`. The loader's expected CSV filename is in [data.py](source/I2MOE6_F1/i2moe_eeg/data.py). The five relative checkpoint paths and expected SHA-256 digests are in [protocol.json](results/protocol.json). Keep the manifest's directory structure because it defines training acquisition groups and recording proxies.
 
@@ -130,11 +137,16 @@ The [preprint](paper/main.pdf) uses the [official ICML 2027 style files](https:/
 (cd paper && tectonic main.tex)
 ```
 
-Use Python 3.10 and matplotlib 3.10.9 to regenerate the figures. Run `python tools/overview.py` to verify the public transfer summaries and build [Figure 1](paper/overview.pdf) and its [PNG preview](paper/overview.png). The script reads the roster, checkpoint scores, hospital means and window counts from [the transfer release](results/transfer/). The [EEG illustration](paper/eeg_cap.png) is an AI-generated schematic. Rebuilding the figure requires no image generation or patient recordings.
+For figures, use Python 3.10, NumPy 2.2.6 and Matplotlib 3.10.9. The [benchmark plots](tools/transfer_figures.py) read the public aggregates. They require no private inputs.
 
-The [paper figure gallery](https://github.com/qwdwqfwq/topconf-paper-figure-gallery) provided layout references, including the [scSSL-Bench workflow](https://github.com/qwdwqfwq/topconf-paper-figure-gallery/blob/main/images/icml/final/icml2025-3039.jpg) and [EEG electrode diagrams](https://github.com/qwdwqfwq/topconf-paper-figure-gallery/blob/main/images/neurips/final/neurips2023-2354.jpg). The released figure uses original artwork and plots.
+```bash
+python -m pip install numpy==2.2.6 matplotlib==3.10.9
+python tools/transfer_figures.py
+```
 
-Run `python tools/transfer_figures.py` for the two detailed benchmark plots. The appendix uses `python tools/figure.py` for the epoch and operating-point plots and `python tools/study_figures.py` for the architecture and expert-activity diagrams.
+This produces the five main figures, the [full rank trajectories](paper/site_ranks.pdf) and [shortlist analysis](paper/rank_stability.pdf). Use `python tools/overview.py` to rebuild just [Figure 1](paper/overview.pdf) and its [preview](paper/overview.png). The [paper figure gallery](https://github.com/qwdwqfwq/topconf-paper-figure-gallery) provided layout references, including [rank comparisons](https://github.com/qwdwqfwq/topconf-paper-figure-gallery/blob/main/images/iclr/final/iclr2026-0202.jpg) and [comparison matrices](https://github.com/qwdwqfwq/topconf-paper-figure-gallery/blob/main/images/icml/final/icml2025-1498.jpg). All panels are drawn from the measurements in this repository.
+
+For earlier controls, use `python tools/figure.py` for epoch and operating-point plots and `python tools/study_figures.py` for architecture and expert-activity diagrams.
 
 ## Compare window-conditioned and fixed temporal scores
 
